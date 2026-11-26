@@ -1,0 +1,262 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+    --destructive-foreground: var(--color-red-700);
+    --info: var(--color-blue-500);
+    --info-foreground: var(--color-blue-700);
+    --success: var(--color-emerald-500);
+    --success-foreground: var(--color-emerald-700);
+    --warning: var(--color-amber-500);
+    --warning-foreground: var(--color-amber-700);
+    --accent: --alpha(var(--color-black) / 4%);
+    --accent-foreground: var(--color-neutral-800);
+    --background: var(--color-white);
+    --border: --alpha(var(--color-black) / 8%);
+    --card: var(--color-white);
+    --card-foreground: var(--color-neutral-800);
+    --destructive: var(--color-red-500);
+    --foreground: var(--color-neutral-800);
+    --input: --alpha(var(--color-black) / 10%);
+    --muted: --alpha(var(--color-black) / 4%);
+    --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-black));
+    --popover: var(--color-white);
+    --popover-foreground: var(--color-neutral-800);
+    --primary: var(--color-neutral-800);
+    --primary-foreground: var(--color-neutral-50);
+    --ring: var(--color-neutral-400);
+    --secondary: --alpha(var(--color-black) / 4%);
+    --secondary-foreground: var(--color-neutral-800);
+}
+
+.dark {
+    --destructive-foreground: var(--color-red-400);
+    --info: var(--color-blue-500);
+    --info-foreground: var(--color-blue-400);
+    --success: var(--color-emerald-500);
+    --success-foreground: var(--color-emerald-400);
+    --warning: var(--color-amber-500);
+    --warning-foreground: var(--color-amber-400);
+    --accent: --alpha(var(--color-white) / 4%);
+    --accent-foreground: var(--color-neutral-100);
+    --background: color-mix(in srgb, var(--color-neutral-950) 95%, var(--color-white));
+    --border: --alpha(var(--color-white) / 6%);
+    --card: color-mix(in srgb, var(--background) 98%, var(--color-white));
+    --card-foreground: var(--color-neutral-100);
+    --destructive: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
+    --foreground: var(--color-neutral-100);
+    --input: --alpha(var(--color-white) / 8%);
+    --muted: --alpha(var(--color-white) / 4%);
+    --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-white));
+    --popover: color-mix(in srgb, var(--background) 98%, var(--color-white));
+    --popover-foreground: var(--color-neutral-100);
+    --primary: var(--color-neutral-100);
+    --primary-foreground: var(--color-neutral-800);
+    --ring: var(--color-neutral-500);
+    --secondary: --alpha(var(--color-white) / 4%);
+    --secondary-foreground: var(--color-neutral-100);
+}
+
+@theme inline {
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-info: var(--info);
+    --color-info-foreground: var(--info-foreground);
+    --color-success: var(--success);
+    --color-success-foreground: var(--success-foreground);
+    --color-warning: var(--warning);
+    --color-warning-foreground: var(--warning-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-background: var(--background);
+    --color-border: var(--border);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-destructive: var(--destructive);
+    --color-foreground: var(--foreground);
+    --color-input: var(--input);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-ring: var(--ring);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+}
+
+@theme inline {
+    --font-sans: "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    --font-heading: var(--font-sans);
+    --font-mono: "Geist Mono", Consolas, monospace;
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) + 4px);
+    --radius-2xl: calc(var(--radius) + 8px);
+}
+:root { --radius: 0.625rem; --canvas: #fafafa; --canvas-dot: #b5b5b5; --p-image: #3b82f6; --p-video: #8b5cf6; --p-audio: #f59e0b; --p-text: #10b981; color-scheme: light; }
+.dark { --canvas: #121212; --canvas-dot: #4a4a4a; color-scheme: dark; }
+@layer base {
+    * { border-color: var(--border); }
+    body { background: var(--background); color: var(--foreground); overflow: clip; }
+    body[data-dragging] [data-float] { pointer-events: none; }
+}
+.port-dot { width: 13px; height: 13px; transition: transform .12s; }
+.handle:hover .port-dot { transform: scale(1.35); }
+[data-wiring="image"] [data-port*="|in|"] .port-dot:not([data-type="image"]),
+[data-wiring="video"] [data-port*="|in|"] .port-dot:not([data-type="video"]),
+[data-wiring="audio"] [data-port*="|in|"] .port-dot:not([data-type="audio"]),
+[data-wiring="text"] [data-port*="|in|"] .port-dot:not([data-type="text"]) { opacity: .2; }
+[data-wiring="image"] [data-port*="|in|"] .port-dot[data-type="image"],
+[data-wiring="video"] [data-port*="|in|"] .port-dot[data-type="video"],
+[data-wiring="audio"] [data-port*="|in|"] .port-dot[data-type="audio"] { transform: scale(1.35); }
+.type-chip[data-type="image"] { color: var(--p-image); background: color-mix(in srgb, var(--p-image) 12%, transparent); }
+.type-chip[data-type="video"] { color: var(--p-video); background: color-mix(in srgb, var(--p-video) 12%, transparent); }
+.type-chip[data-type="audio"] { color: var(--p-audio); background: color-mix(in srgb, var(--p-audio) 14%, transparent); }
+.type-chip[data-type="text"] { color: var(--p-text); background: color-mix(in srgb, var(--p-text) 12%, transparent); }
+.marquee { fill: color-mix(in srgb, var(--foreground) 6%, transparent); stroke: var(--muted-foreground); vector-effect: non-scaling-stroke; }
+.canvas-dots { background: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.2px) 0 0 / 22px 22px; opacity: .5; }
+.port-dot[data-type="image"] { background: var(--p-image); }
+.port-dot[data-type="video"] { background: var(--p-video); }
+.port-dot[data-type="audio"] { background: var(--p-audio); }
+.port-dot[data-type="text"] { background: var(--p-text); }
+.wire { fill: none; stroke: var(--muted-foreground); stroke-width: 2; opacity: .55; }
+.wire[data-active="true"] { stroke: var(--foreground); opacity: 1; }
+
+[data-wiring="text"] [data-port*="|in|"] .port-dot[data-type="text"] { transform: scale(1.35); }
+.resize-grip { background: linear-gradient(135deg, transparent 50%, var(--muted-foreground) 50%, var(--muted-foreground) 58%, transparent 58%, transparent 70%, var(--muted-foreground) 70%, var(--muted-foreground) 78%, transparent 78%); border-bottom-right-radius: 14px; background-size: 12px 12px; background-position: 60% 60%; background-repeat: no-repeat; }
+.node textarea, .node input { cursor: text; }
+.node button:not(:disabled) { cursor: pointer; }
+.node ::-webkit-scrollbar { width: 8px; }
+.node ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted-foreground) 45%, transparent); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+.node ::-webkit-scrollbar-button { display: none; }
+
+/* 光标：浅色描边，深浅背景都看得清；能点的变蓝。文字输入和缩放边仍用系统的 */
+:root { --cur-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='-1 -1 26 26' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg fill='%231c1c1e' stroke='%23fff' stroke-width='1.2'%3E%3Cpath d='M4.2 3.2 19.6 9.4c.9.4.9 1.6 0 2l-6.1 2.2-2.2 6.1c-.4.9-1.6.9-2 0L3.1 4.3c-.3-.7.4-1.4 1.1-1.1Z'/%3E%3C/g%3E%3C/svg%3E") 4 4, default;
+  --cur-point: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='-1 -1 26 26' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg fill='%236a52ff' stroke='%23fff' stroke-width='1.2'%3E%3Cpath d='M4.2 3.2 19.6 9.4c.9.4.9 1.6 0 2l-6.1 2.2-2.2 6.1c-.4.9-1.6.9-2 0L3.1 4.3c-.3-.7.4-1.4 1.1-1.1Z'/%3E%3C/g%3E%3C/svg%3E") 4 4, pointer;
+  --cur-grab: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='-1 -1 26 26' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg fill='%23fff' stroke='%231c1c1e' stroke-width='1.35'%3E%3Cpath d='M6.6 14.6 5.1 12.9c-.7-.8-1.9-.8-2.5-.1-.6.6-.6 1.5-.1 2.2l3.5 4.9c1.2 1.7 2.6 2.6 5 2.6h2.1c3.6 0 6-2.5 6-6.1V9.2c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6V6.1c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6V4.7c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6v1.6c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6Z'/%3E%3Cpath d='M9.6 6.2v5.2M12.6 6.2v5.2M16.1 8.6v3.2' fill='none'/%3E%3C/g%3E%3C/svg%3E") 13 13, grab;
+  --cur-grabbing: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='-1 -1 26 26' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg fill='%23fff' stroke='%231c1c1e' stroke-width='1.35'%3E%3Cpath d='M6.6 12.7c-1.4-.5-2.9.4-2.9 2 0 1 .4 1.9 1 2.7l1.6 2.2c1.3 1.8 2.7 2.7 5 2.7h1.9c3.6 0 5.9-2.4 5.9-5.9v-3.3c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6v-1.4c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6v-.5c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6v.5c0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6Z'/%3E%3Cpath d='M9.6 11.7v1.6M12.6 11.2v2.1M16.1 12.6v1.2' fill='none'/%3E%3C/g%3E%3C/svg%3E") 13 14, grabbing;
+  --cur-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='-1 -1 26 26' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v16M4 12h16' fill='none' stroke='%23fff' stroke-width='2.6'/%3E%3Cpath d='M12 4v16M4 12h16' fill='none' stroke='%231c1c1e' stroke-width='1.2'/%3E%3C/svg%3E") 13 13, crosshair; }
+body { cursor: var(--cur-arrow); }
+.cursor-default { cursor: var(--cur-arrow); }
+.cursor-pointer, button:not(:disabled):not([data-resize]), .node button:not(:disabled), a, [role="option"], [role="menuitem"], [role="tab"], input[type="range"], label:has(input[type="range"]) { cursor: var(--cur-point); }
+.cursor-grab, [draggable="true"] { cursor: var(--cur-grab); }
+.cursor-grab:active, .active\:cursor-grabbing:active { cursor: var(--cur-grabbing); }
+.cursor-crosshair { cursor: var(--cur-cross); }
+[draggable="true"] button:not(:disabled) { cursor: var(--cur-point); }
+
+/* 按压、悬停反馈 */
+[data-slot="button"] { transition: transform .14s cubic-bezier(.2,.9,.3,1.4), box-shadow .16s, background-color .16s, border-color .16s, color .16s; }
+[data-slot="button"]:active:not(:disabled) { transform: scale(.95); }
+.run-btn { overflow: hidden; isolation: isolate; }
+.run-btn::after { content: ""; position: absolute; inset: 0 auto 0 -60%; width: 45%; z-index: -1; transform: skewX(-20deg); background: linear-gradient(90deg, transparent, rgb(255 255 255 / .28), transparent); pointer-events: none; }
+.dark .run-btn::after { background: linear-gradient(90deg, transparent, rgb(0 0 0 / .14), transparent); }
+.run-btn:hover:not(:disabled)::after { left: 120%; transition: left .6s ease; }
+.run-btn:hover:not(:disabled) svg { transform: scale(1.18); transition: transform .2s; }
+.lift { transition: transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s, border-color .22s; }
+.lift:hover, .lift:focus-within { transform: translateY(-3px); box-shadow: 0 14px 30px -14px rgb(0 0 0 / .28); border-color: color-mix(in srgb, var(--foreground) 22%, transparent); }
+.lift img { transition: transform .5s cubic-bezier(.2,.8,.2,1); }
+.lift:hover img { transform: scale(1.035); }
+.tab { transition: background-color .18s, color .18s, transform .12s; }
+.tab:active { transform: scale(.94); }
+
+/* 底部工具栏 */
+.dock { box-shadow: 0 1px 2px rgb(0 0 0 / .06), 0 16px 40px -16px rgb(0 0 0 / .3); background: color-mix(in srgb, var(--popover) 86%, transparent); backdrop-filter: blur(14px) saturate(1.4); }
+.dock-btn { position: relative; }
+.dock-btn:hover:not(:disabled) { transform: translateY(-2px) scale(1.08); }
+.dock-btn:active:not(:disabled) { transform: scale(.94); }
+.tip { animation: tip .16s ease-out; box-shadow: 0 6px 18px -8px rgb(0 0 0 / .4); overflow-wrap: anywhere; }
+@keyframes tip { from { opacity: 0; transform: translateY(4px); } }
+
+/* 菜单、提示 */
+.pop { animation: pop .16s cubic-bezier(.2,.9,.3,1.2); transform-origin: top left; }
+@keyframes pop { from { opacity: 0; transform: scale(.94) translateY(-4px); } }
+.menu-item { transition: background-color .12s, padding .16s; }
+.menu-item:hover:not(:disabled) { padding-left: 12px; }
+.menu-item svg { transition: transform .18s; }
+.menu-item:hover:not(:disabled) svg { transform: scale(1.12) rotate(-4deg); }
+.toast { animation: toast .28s cubic-bezier(.2,.9,.3,1.25); }
+@keyframes toast { from { opacity: 0; transform: translate(-50%, 14px) scale(.96); } }
+
+/* 节点 */
+.node { transition: box-shadow .2s, border-color .2s; }
+.node[data-busy]::before { content: ""; position: absolute; inset: -2px; border-radius: inherit; padding: 2px; pointer-events: none; --c: var(--p-image); background: conic-gradient(from var(--a), transparent 0 62%, var(--c) 82%, transparent 100%); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: spin-a 2.2s linear infinite; }
+.node[data-busy][data-type="video"]::before { --c: var(--p-video); }
+.node[data-busy][data-type="audio"]::before { --c: var(--p-audio); }
+.node[data-busy][data-type="text"]::before { --c: var(--p-text); }
+@property --a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes spin-a { to { --a: 360deg; } }
+.dots { display: flex; justify-content: center; gap: 7px; --c: var(--p-image); }
+.dots[data-type="video"] { --c: var(--p-video); } .dots[data-type="audio"] { --c: var(--p-audio); } .dots[data-type="text"] { --c: var(--p-text); }
+.dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); animation: hop .9s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .12s; } .dots i:nth-child(3) { animation-delay: .24s; }
+@keyframes hop { 0%, 60%, 100% { transform: none; opacity: .45; } 30% { transform: translateY(-8px); opacity: 1; } }
+.bar { background: linear-gradient(90deg, var(--primary), color-mix(in srgb, var(--primary) 55%, var(--p-image)), var(--primary)); background-size: 200% 100%; animation: slide 1.4s linear infinite; }
+@keyframes slide { to { background-position: -200% 0; } }
+.wire[data-type="image"][data-active="true"] { stroke: var(--p-image); } .wire[data-type="video"][data-active="true"] { stroke: var(--p-video); }
+.wire[data-type="audio"][data-active="true"] { stroke: var(--p-audio); } .wire[data-type="text"][data-active="true"] { stroke: var(--p-text); }
+.wire { stroke-linecap: round; transition: stroke .2s, opacity .2s; }
+.wire[data-flow="true"] { stroke-dasharray: 8 8; opacity: 1; animation: flow .7s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -16; } }
+.handle:hover .port-dot { box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 10%, transparent); }
+
+/* 滑块 */
+.slider { appearance: none; height: 18px; background: transparent; }
+.slider::-webkit-slider-runnable-track { height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--foreground) var(--v, 50%), color-mix(in srgb, var(--foreground) 14%, transparent) var(--v, 50%)); }
+.slider::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: var(--background); border: 2px solid var(--foreground); box-shadow: 0 1px 4px rgb(0 0 0 / .25); transition: transform .14s, box-shadow .14s; }
+.slider:hover::-webkit-slider-thumb { transform: scale(1.12); box-shadow: 0 0 0 5px color-mix(in srgb, var(--foreground) 10%, transparent); }
+.slider:active::-webkit-slider-thumb { transform: scale(.92); }
+.slider:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 8px; }
+
+/* 分段切换：滑动的底块 */
+.seg { position: relative; display: grid; grid-template-columns: repeat(var(--n), 1fr); padding: 3px; border-radius: 10px; background: var(--muted); }
+.seg::before { content: ""; position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px) / var(--n)); border-radius: 8px; background: var(--popover); box-shadow: 0 1px 3px rgb(0 0 0 / .14); transform: translateX(calc(100% * var(--i))); transition: transform .26s cubic-bezier(.3,1.3,.5,1); }
+.seg button { position: relative; padding: 4px 0; border-radius: 8px; font-size: 12px; color: var(--muted-foreground); transition: color .18s; }
+.seg button[aria-pressed="true"] { color: var(--foreground); font-weight: 500; }
+.seg button:focus-visible { outline: 2px solid var(--ring); }
+
+/* 资产 */
+.asset-tile { transition: transform .18s, box-shadow .18s; }
+.asset-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -12px rgb(0 0 0 / .4); }
+.asset-bar { background: linear-gradient(transparent, rgb(0 0 0 / .72)); opacity: 0; transform: translateY(6px); transition: opacity .16s, transform .16s; }
+.asset-tile:hover .asset-bar, .asset-tile:focus-within .asset-bar { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+/* 更新按钮 */
+.update-pill { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px; border-radius: 99px; font-size: 13px; font-weight: 600; color: #5b45e8; background: color-mix(in srgb, #6a52ff 13%, transparent); border: 1px solid color-mix(in srgb, #6a52ff 38%, transparent); transition: transform .15s, box-shadow .2s, background-color .2s; animation: pill 2.6s ease-in-out infinite; }
+.dark .update-pill { color: #b3a6ff; }
+.update-pill:hover { background: color-mix(in srgb, #6a52ff 22%, transparent); transform: translateY(-1px); }
+.update-pill:hover svg { animation: up .7s ease-in-out infinite; }
+.update-pill:active { transform: scale(.95); }
+.update-pill:focus-visible { outline: 2px solid #6a52ff; outline-offset: 2px; }
+@keyframes pill { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, #6a52ff 12%, transparent); } }
+@keyframes up { 50% { transform: translateY(-3px); } }
+
+/* 左侧工作流：悬停滑入色条 */
+aside .group > button[draggable] { transition: padding .18s; }
+aside .group:hover > button[draggable="true"] { padding-left: 14px; }
+aside .group::before { content: ""; position: absolute; left: 2px; top: 22%; bottom: 22%; width: 3px; border-radius: 3px; background: linear-gradient(#3b5bff, #7a4dff); transform: scaleY(0); transition: transform .18s; }
+aside .group:hover:has(> button[draggable="true"])::before { transform: scaleY(1); }
+.asset-tile.group::before { display: none; }
+aside .type-chip { transition: transform .2s cubic-bezier(.2,.9,.3,1.5); }
+aside .group:hover .type-chip { transform: scale(1.12) rotate(-5deg); }
+
+/* 输入框：聚焦时的柔光 */
+[data-slot="input-control"], .node textarea, .node input:not([type="range"]) { transition: border-color .18s, box-shadow .18s; }
+[data-slot="input-control"]:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, #6a52ff 14%, transparent); }
+
+/* 弹窗背景虚化 */
+[data-slot="dialog-backdrop"], [data-slot="alert-dialog-backdrop"] { backdrop-filter: blur(3px); }
+
+/* 导演台片条 */
+.film { display: flex; gap: 3px; height: 46px; padding: 8px 4px; border-radius: 10px; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--background) 70%, transparent) 0 6px, transparent 6px 14px) 4px 2px / 100% 3px no-repeat, repeating-linear-gradient(90deg, color-mix(in srgb, var(--background) 70%, transparent) 0 6px, transparent 6px 14px) 4px calc(100% - 2px) / 100% 3px no-repeat, color-mix(in srgb, var(--p-video) 22%, var(--muted)); }
+.film button { position: relative; flex: 1 1 0; min-width: 14px; overflow: hidden; border-radius: 5px; background: color-mix(in srgb, var(--p-video) 18%, var(--card)); transition: box-shadow .16s, filter .16s; }
+.film button:hover { filter: brightness(1.08); }
+.film button[data-hot], .film button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--p-video); }
+.film img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.film span { position: absolute; left: 3px; bottom: 1px; padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 14px; color: #fff; background: rgb(0 0 0 / .55); }
+.shot + .shot { border-top: 1px dashed var(--border); }

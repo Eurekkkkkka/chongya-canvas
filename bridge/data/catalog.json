@@ -1,0 +1,671 @@
+[
+ {
+  "id": "700c68c7e932",
+  "name": "文生图丨Z-image",
+  "category": "生成图片",
+  "inputs": [],
+  "output": "image",
+  "hasPrompt": true,
+  "status": "ready",
+  "options": [
+   {
+    "key": "size",
+    "label": "尺寸",
+    "kind": "size",
+    "step": 8,
+    "min": 256,
+    "max": 4096,
+    "values": [
+     "1080x1920"
+    ],
+    "note": null
+   }
+  ]
+ },
+ {
+  "id": "8c9ecc42e740",
+  "name": "图片编辑丨Klein",
+  "category": "图片编辑",
+  "inputs": [
+   {
+    "key": "in_194",
+    "type": "image",
+    "label": "图片"
+   }
+  ],
+  "output": "image",
+  "hasPrompt": true,
+  "status": "ready"
+ },
+ {
+  "id": "7b621362fdab",
+  "name": "图片高清放大丨Seedvr2",
+  "category": "变清晰",
+  "inputs": [
+   {
+    "key": "in_268",
+    "type": "image",
+    "label": "图片"
+   }
+  ],
+  "output": "image",
+  "hasPrompt": false,
+  "status": "ready"
+ },
+ {
+  "id": "ff4896d61688",
+  "name": "抠图丨BiRefNet",
+  "category": "抠图",
+  "inputs": [
+   {
+    "key": "in_111",
+    "type": "image",
+    "label": "图片"
+   }
+  ],
+  "output": "image",
+  "hasPrompt": false,
+  "status": "ready",
+  "options": [
+   {
+    "key": "output",
+    "label": "输出",
+    "values": [
+     "通用",
+     "发丝",
+     "人像",
+     "DIS",
+     "DIS-TR_TEs",
+     "HRSOD",
+     "COD",
+     "全部"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "d88ee4378861",
+  "name": "图生视频丨Wan2.2",
+  "category": "生成视频",
+  "inputs": [
+   {
+    "key": "in_267",
+    "type": "image",
+    "label": "图片"
+   }
+  ],
+  "output": "video",
+  "hasPrompt": true,
+  "status": "ready",
+  "options": [
+   {
+    "key": "seconds",
+    "label": "生成秒数",
+    "kind": "number",
+    "min": 1,
+    "max": 10,
+    "step": 1,
+    "values": [
+     "5"
+    ],
+    "note": "越长越慢、越占显存，超过 5 秒动作可能重复"
+   }
+  ]
+ },
+ {
+  "id": "37316c4e08ce",
+  "name": "变声器丨Seed VC",
+  "category": "声音处理",
+  "inputs": [
+   {
+    "key": "in_53",
+    "type": "audio",
+    "label": "要转换的声音"
+   },
+   {
+    "key": "in_65",
+    "type": "audio",
+    "label": "目标音色"
+   }
+  ],
+  "output": "audio",
+  "hasPrompt": false,
+  "status": "ready",
+  "options": [
+   {
+    "key": "output",
+    "label": "输出",
+    "values": [
+     "纯人声",
+     "完整音频",
+     "全部"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "6df220c61b4a",
+  "name": "导演台丨Minimax H3",
+  "category": "导演台",
+  "inputs": [],
+  "output": "video",
+  "hasPrompt": true,
+  "status": "ready",
+  "reason": null,
+  "dynamic": {
+   "type": "image",
+   "max": 12,
+   "start": 1,
+   "label": "镜头"
+  },
+  "director": {
+   "mode": "i2v",
+   "modes": [
+    {
+     "key": "t2v",
+     "label": "文生视频",
+     "hint": "只写文字，不用素材",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "i2v",
+     "label": "首帧图生视频",
+     "hint": "每个镜头接一张首帧图",
+     "start": "required",
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "fl2v",
+     "label": "首尾帧生视频",
+     "hint": "接首帧、尾帧，生成中间过程；可以只接其中一张",
+     "start": "optional",
+     "end": "optional",
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": true,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "r2v",
+     "label": "多参考生视频",
+     "hint": "每个镜头最多 9 张图、3 段视频、3 段音频，内容里写“图1”“视频1”“音频1”指代",
+     "start": null,
+     "end": null,
+     "images": 9,
+     "videos": 3,
+     "audios": 3,
+     "need": true,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "v2v",
+     "label": "视频转视频",
+     "hint": "按顺序切分源视频，逐段按文字重新生成",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "rv2v",
+     "label": "参考素材改视频",
+     "hint": "切分源视频，再用最多 9 张图、3 段音频改它，比如换人、换声音",
+     "start": null,
+     "end": null,
+     "images": 9,
+     "videos": 0,
+     "audios": 3,
+     "need": false,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    }
+   ],
+   "maxSeconds": 10,
+   "maxTotal": 60
+  },
+  "options": [
+   {
+    "key": "size",
+    "label": "尺寸",
+    "kind": "size",
+    "step": 32,
+    "min": 256,
+    "max": 1920,
+    "values": [
+     "736x1280"
+    ]
+   },
+   {
+    "key": "link",
+    "label": "段间引导",
+    "values": [
+     "自动",
+     "开",
+     "关"
+    ]
+   },
+   {
+    "key": "sound",
+    "label": "声音",
+    "values": [
+     "生成声音",
+     "源视频原声",
+     "静音"
+    ]
+   }
+  ],
+  "promptDefault": ""
+ },
+ {
+  "id": "3bff9792fee4",
+  "name": "导演台丨Bernini",
+  "category": "导演台",
+  "inputs": [],
+  "output": "video",
+  "hasPrompt": true,
+  "status": "ready",
+  "reason": null,
+  "dynamic": {
+   "type": "image",
+   "max": 12,
+   "start": 1,
+   "label": "镜头"
+  },
+  "director": {
+   "mode": "i2v",
+   "modes": [
+    {
+     "key": "t2v",
+     "label": "文生视频",
+     "hint": "只写文字，不用素材",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "i2v",
+     "label": "首帧图生视频",
+     "hint": "每个镜头接一张首帧图（实验性）",
+     "start": "required",
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "fl2v",
+     "label": "首尾帧生视频",
+     "hint": "每个镜头接首帧和尾帧，生成中间过程",
+     "start": "required",
+     "end": "required",
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "r2v",
+     "label": "多参考生视频",
+     "hint": "每个镜头最多 5 张参考图，内容里写“图1”“图2”指代",
+     "start": null,
+     "end": null,
+     "images": 5,
+     "videos": 0,
+     "audios": 0,
+     "need": true,
+     "source": false,
+     "ports": [],
+     "missing": null
+    },
+    {
+     "key": "v2v",
+     "label": "视频转视频",
+     "hint": "按顺序切分源视频，逐段按文字重新生成",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "rv2v",
+     "label": "参考素材改视频",
+     "hint": "切分源视频，再用最多 5 张参考图改它，比如换人、换物",
+     "start": null,
+     "end": null,
+     "images": 5,
+     "videos": 0,
+     "audios": 0,
+     "need": true,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "vi2v",
+     "label": "内容延展",
+     "hint": "按参考图把画面内容延展到整段视频",
+     "start": null,
+     "end": null,
+     "images": 5,
+     "videos": 0,
+     "audios": 0,
+     "need": true,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "ads2v",
+     "label": "广告植入",
+     "hint": "每个镜头接一段要植入的视频",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 1,
+     "audios": 0,
+     "need": true,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "vrc2v",
+     "label": "动作位置微调",
+     "hint": "按文字调整主体的动作和位置",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "mv2v",
+     "label": "精细化改视频",
+     "hint": "按文字调整风格、光影、色彩、姿态",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": true,
+     "ports": [
+      {
+       "key": "in_source",
+       "type": "video",
+       "label": "源视频"
+      }
+     ],
+     "missing": null
+    }
+   ],
+   "maxSeconds": 8,
+   "maxTotal": 60
+  },
+  "options": [
+   {
+    "key": "size",
+    "label": "尺寸",
+    "kind": "size",
+    "step": 16,
+    "min": 256,
+    "max": 1920,
+    "values": [
+     "720x960"
+    ]
+   },
+   {
+    "key": "link",
+    "label": "段间引导",
+    "values": [
+     "自动",
+     "开",
+     "关"
+    ]
+   }
+  ],
+  "promptDefault": ""
+ },
+ {
+  "id": "8df688786ba6",
+  "name": "导演台丨LTX2.3",
+  "category": "导演台",
+  "inputs": [],
+  "output": "video",
+  "hasPrompt": true,
+  "status": "ready",
+  "reason": null,
+  "dynamic": {
+   "type": "image",
+   "max": 12,
+   "start": 1,
+   "label": "镜头"
+  },
+  "director": {
+   "mode": "i2v",
+   "modes": [
+    {
+     "key": "t2v",
+     "label": "文生视频",
+     "hint": "只写文字，不用画面素材",
+     "start": null,
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [
+      {
+       "key": "in_audio",
+       "type": "audio",
+       "label": "配音或音乐（可不接）",
+       "optional": true
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "i2v",
+     "label": "首帧图生视频",
+     "hint": "每个镜头可接一张首帧图，不接的按文字生成",
+     "start": "optional",
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [
+      {
+       "key": "in_audio",
+       "type": "audio",
+       "label": "配音或音乐（可不接）",
+       "optional": true
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "fl2v",
+     "label": "首尾帧生视频",
+     "hint": "每个镜头可接首帧、尾帧",
+     "start": "optional",
+     "end": "optional",
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [
+      {
+       "key": "in_audio",
+       "type": "audio",
+       "label": "配音或音乐（可不接）",
+       "optional": true
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "sheet",
+     "label": "参考图生视频",
+     "hint": "接一张角色或道具的设定图，整片参考它",
+     "start": "optional",
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [
+      {
+       "key": "in_sheet",
+       "type": "image",
+       "label": "参考设定图"
+      },
+      {
+       "key": "in_audio",
+       "type": "audio",
+       "label": "配音或音乐（可不接）",
+       "optional": true
+      }
+     ],
+     "missing": null
+    },
+    {
+     "key": "motion",
+     "label": "参考视频生视频",
+     "hint": "接一段参考视频，整片参考它",
+     "start": "optional",
+     "end": null,
+     "images": 0,
+     "videos": 0,
+     "audios": 0,
+     "need": false,
+     "source": false,
+     "ports": [
+      {
+       "key": "in_motion",
+       "type": "video",
+       "label": "参考视频"
+      },
+      {
+       "key": "in_audio",
+       "type": "audio",
+       "label": "配音或音乐（可不接）",
+       "optional": true
+      }
+     ],
+     "missing": null
+    }
+   ],
+   "maxSeconds": 10,
+   "maxTotal": 20
+  },
+  "options": [
+   {
+    "key": "size",
+    "label": "尺寸",
+    "kind": "size",
+    "step": 64,
+    "min": 256,
+    "max": 1920,
+    "values": [
+     "704x1280"
+    ]
+   }
+  ],
+  "promptDefault": ""
+ }
+]

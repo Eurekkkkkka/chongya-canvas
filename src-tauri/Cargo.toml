@@ -1,0 +1,47 @@
+[package]
+name = "course-canvas"
+version = "0.5.8"
+edition = "2021"
+
+[lib]
+name = "course_canvas"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
+keyring = { version = "3", features = ["windows-native"] }
+sha2 = "0.10"
+ring = "0.17"
+uuid = { version = "1", features = ["v4", "v5"] }
+percent-encoding = "2"
+rfd = "0.15"
+tokio = { version = "1", features = ["time", "rt", "rt-multi-thread", "macros", "net", "io-util", "sync"] }
+russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
+http-body-util = "0.1.5"
+bytes = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+sha1 = "0.10"
+tauri-plugin-updater = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "0.25.5", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+[target."cfg(windows)".dependencies]
+winreg = "0.55"
+
+[patch.crates-io]
+# 版本信息补 InternalName、OriginalFilename，见 vendor/README.md
+tauri-build = { path = "vendor/tauri-build" }

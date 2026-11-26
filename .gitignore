@@ -1,0 +1,17 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+.claude/
+*.log
+.env*
+*.key
+*.pem
+*.pfx
+# 课程工作流与镜像扫描数据不进仓库
+*.tgz
+*扫描*/
+云扉工作流/
+
+src-tauri/version-info.nsh
+out/
