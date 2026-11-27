@@ -519,7 +519,7 @@ export const useStore = create<State>((set, get) => ({
         if (a) job.refs.push({ name: n.refNames[e.port] ?? "", asset: a });
       }
     }
-    if (w.hasPrompt && !w.director && (w.dynamic || (!w.inputs.length && !w.promptDefault)) && !job.prompt) return fail("请填写提示词");
+    if (w.hasPrompt && !w.director && (w.dynamic || w.promptRequired || (!w.inputs.length && !w.promptDefault)) && !job.prompt) return fail("请填写提示词");
     for (const o of w.options ?? []) {
       if ((o.kind === "number" || o.kind === "pad") && !Number.isFinite(Number(optionValue(n, o)))) return fail(`「${o.label}」要填数字`);
       if (o.kind !== "place" || !o.bg || !o.fg) continue;

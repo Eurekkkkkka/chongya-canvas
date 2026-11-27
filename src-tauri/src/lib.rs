@@ -1,5 +1,6 @@
 mod auth;
 mod director;
+mod refs;
 pub mod engine;
 pub mod media;
 pub mod output;

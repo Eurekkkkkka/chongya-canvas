@@ -11,7 +11,7 @@ export type WorkflowInput = { key: string; type: MediaType; label: string; mask?
 /** values[0] 是默认值；没写 kind 的是下拉 */
 export type WorkflowOption = { key: string; label: string; values: string[]; kind?: "number" | "pad" | "size" | "search" | "text" | "layout" | "place"; min?: number; max?: number; step?: number; bg?: string; fg?: string; side?: number | null; note?: string | null };
 export type Workflow = {
-  id: string; name: string; category: string; inputs: WorkflowInput[]; output: MediaType; hasPrompt: boolean; promptDefault?: string; reason?: string | null; help?: string; missing?: { models: string[]; nodes: string[] };
+  id: string; name: string; category: string; inputs: WorkflowInput[]; output: MediaType; hasPrompt: boolean; promptDefault?: string; promptRequired?: boolean; reason?: string | null; help?: string; missing?: { models: string[]; nodes: string[] };
   status: "ready" | "adapting" | "unsupported" | "pro";
   pro?: { heading: string; items: ProItem[] };
   director?: DirectorRule;

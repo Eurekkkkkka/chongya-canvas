@@ -53,7 +53,11 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
   const maskPort = mask ? w?.inputs.find((p) => p.key === mask) : undefined, maskSrc = mask ? sourceOf(n.id, mask) : undefined;
   const [, model] = w?.name.split("丨") ?? [];
   const all = ports(n, w);
-  const list = all.filter((p) => p.key !== PROMPT && !(w?.director && isShotPort(n, p.key)));
+  // 可以不接的口很多时（比如图1到图9），只显示接了的和每类下一个空位
+  const optional = new Set((w?.inputs ?? []).filter((i) => i.optional).map((i) => i.key));
+  const linked = (k: string) => s.edges.some((e) => e.to === n.id && e.port === k);
+  const list = all.filter((p) => p.key !== PROMPT && !(w?.director && isShotPort(n, p.key))).filter((p, i, l) => !optional.has(p.key) || linked(p.key) || l.findIndex((q) => q.type === p.type && optional.has(q.key) && !linked(q.key)) === i);
+  const spare = (t: MediaType) => all.filter((p) => p.type === t && optional.has(p.key) && !linked(p.key)).length;
   const textEdge = s.edges.find((e) => e.to === n.id && e.port === PROMPT);
   const textSrc = s.nodes.find((x) => x.id === textEdge?.from);
   const upText = cleanText(currentResult(textSrc)?.text ?? "");
@@ -129,7 +133,7 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
                         onFocus={s.mark} onChange={(e) => s.patch(n.id, { refNames: { ...n.refNames, [p.key]: e.target.value } })}
                       />
                     ) : <span className="min-w-0 flex-1 truncate px-1">{p.label}</span>}
-                    <span className={cn("max-w-24 truncate", src ? "text-foreground/80" : "text-muted-foreground")}>{src?.title ?? "未连接"}</span>
+                    <span className={cn("max-w-24 truncate", src ? "text-foreground/80" : "text-muted-foreground")}>{src?.title ?? (optional.has(p.key) ? (spare(p.type) > 1 ? `可不接，还能接 ${spare(p.type)} 个` : "可不接") : "未连接")}</span>
                     {(() => {
                       const m = w.inputs.find((x) => x.key === p.key)?.mask, now = currentResult(src);
                       if (!m || !now?.url || now.demo) return null;
@@ -155,7 +159,7 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
               )}
             <PromptBox
               label="提示词" width={nodeW(n)} short={!!textEdge} value={n.prompt} onFocus={s.mark} onChange={(v) => s.patch(n.id, { prompt: v })}
-              hint={textEdge ? "还想补充的话写这里（可不填）" : w.director ? "整片的画风、人物和氛围（可不填）" : w.dynamic ? "描述镜头，用上面起的名字指代人物和场景" : w.promptDefault ? `不填就用默认：${w.promptDefault}` : w.inputs.length ? "想怎么改（可不填）" : "描述你想要的画面"}
+              hint={textEdge ? "还想补充的话写这里（可不填）" : w.director ? "整片的画风、人物和氛围（可不填）" : w.promptRequired ? "必填：描述画面、动作和声音，用“图1”“音频1”指代上面的素材" : w.dynamic ? "描述镜头，用上面起的名字指代人物和场景" : w.promptDefault ? `不填就用默认：${w.promptDefault}` : w.inputs.length ? "想怎么改（可不填）" : "描述你想要的画面"}
             />
             </div>
           )}

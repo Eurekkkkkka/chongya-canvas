@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { calcSize, matchSize, padSize, parseSize, RATIOS, TIERS } from "@/lib/size";
+import { calcSize, matchSize, padSize, parseSize, RATIOS, TIERS, tiersFor } from "@/lib/size";
 import { api, assetUrl, type Workflow, type WorkflowOption } from "@/lib/api";
 import { currentResult, optionValue, imageSize, parsePlace, placeRect, useStore, type Box, type NodeData, type Place, type Result } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -375,16 +375,18 @@ export function Num({ label, value, min, max, step, onChange }: { label: string;
   return <input aria-label={label} inputMode="numeric" value={text ?? String(value)} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") { commit(); e.currentTarget.blur(); } }} className="h-8 w-full min-w-0 cursor-text rounded-lg border border-input bg-background px-2 text-center text-sm tabular-nums outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24" />;
 }
 export function SizeControl({ option: o, value, onChange, onOpen }: { option: WorkflowOption; value: string; onChange: (v: string) => void; onOpen: (o: boolean) => void }) {
-  const step = o.step ?? 8, z = parseSize(value) ?? parseSize(o.values[0]) ?? { w: 1024, h: 1024 };
-  const m = matchSize(z, step);
-  const put = (r: string, t: string) => { const x = calcSize(r, TIERS.find((i) => i.label === t)?.area ?? z.w * z.h, step); onChange(`${x.w}x${x.h}`); };
+  const step = o.step ?? 8, max = o.max ?? 4096, z = parseSize(value) ?? parseSize(o.values[0]) ?? { w: 1024, h: 1024 };
+  const m = matchSize(z, step, max);
+  // 换比例时保持清晰度（没有档位就保持面积）；换清晰度时保持比例
+  const put = (r: string, t: string) => { const x = calcSize(r, TIERS.find((i) => i.label === t)?.area ?? z.w * z.h, step, max, o.min ?? 256); onChange(`${x.w}x${x.h}`); };
   const custom = { value: "自定义", label: "自定义" };
+  const tiers = tiersFor(m.ratio, max);
   const set = (p: Partial<typeof z>) => { const x = { ...z, ...p }; onChange(`${x.w}x${x.h}`); };
   return (
     <div className="space-y-1.5">
       <div className="grid grid-cols-2 gap-2">
         <NodeSelect label="比例" value={m.ratio ?? "自定义"} items={[...(m.ratio ? [] : [custom]), ...RATIOS.map((r) => ({ value: r, label: r }))]} onChange={(r) => r !== "自定义" && put(r, m.tier ?? "")} onOpen={onOpen} />
-        <NodeSelect label="清晰度" value={m.tier ?? "自定义"} items={[...(m.tier ? [] : [custom]), ...TIERS.map((i) => ({ value: i.label, label: i.label }))]} onChange={(i) => i !== "自定义" && put(m.ratio ?? `${z.w}:${z.h}`, i)} onOpen={onOpen} />
+        <NodeSelect label="清晰度" value={m.tier ?? "自定义"} items={[...(m.tier ? [] : [custom]), ...tiers.map((i) => ({ value: i.label, label: i.label }))]} onChange={(i) => i !== "自定义" && put(m.ratio ?? `${z.w}:${z.h}`, i)} onOpen={onOpen} />
       </div>
       <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-2 text-xs">
         <span className="text-muted-foreground">尺寸</span>

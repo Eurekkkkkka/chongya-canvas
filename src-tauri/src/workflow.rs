@@ -1,5 +1,5 @@
 //! 镜像工作流：界面格式转 API 格式、识别输入输出、填参数。全程只在内存里，不落盘。
-use crate::{director, err, Res};
+use crate::{director, err, refs, Res};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -49,6 +49,9 @@ fn is_save(c: &str) -> bool {
 /// 会产出成片的节点；只做预览的视频合成（不保存）不算
 fn outputs_of(api: &Map<String, Value>) -> Vec<String> {
     let all = || api.iter().filter(|(_, n)| is_save(s(&n["class_type"])));
+    // 显示文字的调试节点：有别的成品时不算输出
+    let media = all().any(|(_, n)| !s(&n["class_type"]).starts_with("Display Any"));
+    let all = || api.iter().filter(move |(_, n)| is_save(s(&n["class_type"])) && !(media && s(&n["class_type"]).starts_with("Display Any")));
     let real: Vec<String> = all().filter(|(_, n)| n["inputs"]["save_output"] != json!(false)).map(|x| x.0.clone()).collect();
     if real.is_empty() { all().map(|x| x.0.clone()).collect() } else { real }
 }
@@ -397,6 +400,8 @@ pub struct Flow {
     knobs: Vec<Knob>,
     trim: bool, // 实例里有截取音频的节点
     pub pro: Vec<String>, // 进阶介绍素材的文件名，和 public.pro.items 一一对应
+    optional: HashSet<String>, // 可以不接的口
+    slots: Vec<String>,        // 接到参考节点的口
 }
 /// 画布上的一个参数，对应工作流里的某个节点输入
 struct Knob {
@@ -438,7 +443,8 @@ fn size_control(api: &Map<String, Value>, id: &str, knobs: &mut Vec<Knob>, opts:
     let (w, h) = (n["inputs"]["width"].clone(), n["inputs"]["height"].clone());
     let (Some((a, m)), Some((b, _))) = (dimension(api, &w), dimension(api, &h)) else { return false };
     let class = s(&n["class_type"]);
-    let step = m.unwrap_or(if class.contains("Flux2") || class.contains("Ideogram") { 16.0 } else { 8.0 }).max(8.0);
+    let flux = api.values().any(|n| s(&n["class_type"]).contains("Flux2"));
+    let step = m.unwrap_or(if flux || class.contains("Ideogram") { 16.0 } else { 8.0 }).max(8.0);
     let r = |x: f64| ((x / step).round() * step).clamp(256.0, 4096.0) as i64;
     // 后面还有放大的，成图比这里选的大
     let up = api.values().any(|n| ["SeedVR2VideoUpscaler", "UltimateSDUpscale"].contains(&s(&n["class_type"])));
@@ -541,9 +547,49 @@ fn controls(api: &mut Map<String, Value>, oi: &Value, knobs: &mut Vec<Knob>, opt
         (t.contains("时长") || t.contains('秒')).then(|| (id.clone(), k, d))
     });
     if let Some((id, k, d)) = found {
-        let max = d.max(10.0);
+        let max = (d * 2.0).clamp(10.0, 60.0).max(d);
         opts.push(json!({"key": "seconds", "label": "生成秒数", "kind": "number", "min": 1, "max": max, "step": 1, "values": [d.to_string()], "note": "越长越慢、越占显存，超过 5 秒动作可能重复"}));
         knobs.push(Knob { key: "seconds".into(), node: id, input: k.into(), kind: Kind::Number { min: 1.0, max, int: true } });
+    }
+    // 标着宽度、高度的两个数：做成尺寸
+    let titled = |w: &str| -> Option<(String, &'static str, f64)> {
+        api.iter().find_map(|(id, n)| {
+            let t = s(&n["_meta"]["title"]);
+            if !t.contains(w) || !api.values().any(|m| m["inputs"].as_object().unwrap().values().any(|v| link_of(v).is_some_and(|l| l.0 == id))) {
+                return None;
+            }
+            let (k, v) = ["Number", "value", "int"].into_iter().find_map(|k| Some((k, n["inputs"].get(k)?)))?;
+            Some((id.clone(), k, v.as_f64().or_else(|| s(v).trim().parse().ok())?))
+        })
+    };
+    if let (Some((wi, _, wv)), Some((hi, _, hv)), false) = (titled("宽度"), titled("高度"), knobs.iter().any(|k| k.key == "size")) {
+        let r = |x: f64| ((x / 32.0).floor() * 32.0) as i64; // 工作流自己按 32 向下取整
+        opts.push(json!({"key": "size", "label": "尺寸", "kind": "size", "step": 32, "min": 256, "max": 2048, "values": [format!("{}x{}", r(wv), r(hv))], "note": "尺寸越大越慢、越占显存"}));
+        knobs.push(Knob { key: "size".into(), node: wi.clone(), input: "width".into(), kind: Kind::Size { w: json!([wi, 0]), h: json!([hi, 0]), step: 32.0 } });
+    }
+    for (word, key, min, max, note) in [("最大边长", "edge", 256.0_f64, 2048.0_f64, "长边的像素，另一边按素材比例缩放；越大越慢、越占显存"), ("放大倍率", "scale", 1.0, 4.0, "二采时放大的倍数")] {
+        if let Some((id, k, d)) = titled(word) {
+            opts.push(json!({"key": key, "label": word, "kind": "number", "min": min, "max": max.max(d), "step": if key == "edge" { 32 } else { 1 }, "values": [d.to_string()], "note": note}));
+            knobs.push(Knob { key: key.into(), node: id, input: k.into(), kind: Kind::Number { min, max: max.max(d), int: true } });
+        }
+    }
+    // 节点自带中文名的“调节”参数（比如语速、情绪、时长）
+    for (id, n) in api.iter().filter(|(_, n)| s(&n["class_type"]).ends_with("Controls")) {
+        for (k, v, _) in specs(&oi[s(&n["class_type"])]) {
+            let (Some(label), Some(now)) = (v[1]["display_name"].as_str(), n["inputs"].get(&k).filter(|x| !x.is_array())) else { continue };
+            let key = format!("{id}.{k}");
+            if let Some(l) = options(v) {
+                let l: Vec<String> = l.iter().filter_map(|x| x.as_str().map(String::from)).filter(|x| x != "自定义").collect();
+                let first = s(now).to_string();
+                let values: Vec<String> = std::iter::once(first.clone()).chain(l.iter().filter(|x| **x != first).cloned()).collect();
+                opts.push(json!({"key": key, "label": label, "values": values}));
+                knobs.push(Knob { key, node: id.clone(), input: k.clone(), kind: Kind::Pick(l) });
+            } else if let (Some(min), Some(max), Some(d)) = (v[1]["min"].as_f64(), v[1]["max"].as_f64(), now.as_f64()) {
+                let int = s(&v[0]) == "INT";
+                opts.push(json!({"key": key, "label": label, "kind": "number", "min": min, "max": max, "step": v[1]["step"].as_f64().unwrap_or(1.0), "values": [d.to_string()], "note": v[1]["tooltip"]}));
+                knobs.push(Knob { key, node: id.clone(), input: k.clone(), kind: Kind::Number { min, max, int } });
+            }
+        }
     }
     // 没有任何素材口的就是文生图
     let blank = !api.values().any(|n| loader(s(&n["class_type"])).is_some());
@@ -552,6 +598,13 @@ fn controls(api: &mut Map<String, Value>, oi: &Value, knobs: &mut Vec<Knob>, opt
         let mut l: Vec<&String> = api.iter().filter(|(_, n)| !n["inputs"]["width"].is_null() && !n["inputs"]["height"].is_null()).map(|x| x.0).collect();
         l.sort_by_key(|k| !s(&api[*k]["class_type"]).starts_with("Empty"));
         let l: Vec<String> = l.into_iter().cloned().collect();
+        let _ = l.iter().any(|k| size_control(api, k, knobs, opts));
+    }
+    // 图生图用一张空白图定成图尺寸（例如“尺寸设置”接 GetImageSize）
+    if image && !knobs.iter().any(|k| k.key == "size") {
+        let user = |id: &str| api.values().filter(|n| n["inputs"].as_object().into_iter().flatten().any(|(_, v)| link_of(v).is_some_and(|l| l.0 == id))).map(|n| s(&n["class_type"]).to_string()).collect::<Vec<_>>();
+        let mut l: Vec<String> = api.iter().filter(|(k, n)| s(&n["class_type"]) == "EmptyImage" && n["inputs"]["width"].is_number() && n["inputs"]["height"].is_number() && { let u = user(k); !u.is_empty() && u.iter().all(|c| c == "GetImageSize") }).map(|x| x.0.clone()).collect();
+        l.sort();
         let _ = l.iter().any(|k| size_control(api, k, knobs, opts));
     }
     true
@@ -578,8 +631,9 @@ const TEXT_KEYS: [&str; 5] = ["text", "prompt", "string", "value", "Text"];
 
 /// 从采样器的正面条件往上找可填的提示词
 fn find_prompt(api: &Map<String, Value>) -> Option<(String, String)> {
-    let mut q: VecDeque<String> = VecDeque::new();
-    for n in api.values() {
+    let mut q: VecDeque<String> = api.values().filter(|n| s(&n["class_type"]) == REF_NODE).filter_map(|n| link_of(&n["inputs"]["prompt"]).map(|l| l.0.to_string())).collect();
+    let from_ref = !q.is_empty();
+    for n in api.values().filter(|_| !from_ref) {
         let i = &n["inputs"];
         for k in ["positive", "conditioning", "conditioning_1"] {
             if k == "conditioning" && !s(&n["class_type"]).contains("Guider") {
@@ -607,7 +661,7 @@ fn find_prompt(api: &Map<String, Value>) -> Option<(String, String)> {
             if let Some((up, _)) = link_of(v) {
                 q.push_back(up.into());
             } else if v.is_string() && (TEXT_KEYS.contains(&k.as_str()) || low.contains("prompt") || low == "multiline_text") && !matches!(class, "CLIPLoader" | "UNETLoader" | "VAELoader" | "StringReplace" | "easy promptLine" | "easy promptList") && !class.contains("Math") && !["负", "negative", "system", "说明", "模板"].iter().any(|b| title.contains(b)) {
-                found.push((title.contains("提示词") || title.contains("台词"), id.clone(), k.clone()));
+                found.push((title.contains("提示词") || title.contains("台词") || class.contains("Prompt Text"), id.clone(), k.clone()));
             }
         }
     }
@@ -660,11 +714,35 @@ fn pro_page(name: &str, category: &str, j: &Value) -> Option<Flow> {
     items.sort_by_key(|i| i.0);
     let head: String = heading.map_or(name, |h| h.1).chars().take(60).collect();
     let public = json!({"id": flow_id(name), "name": name, "category": category, "inputs": [], "output": "video", "hasPrompt": false, "status": "pro", "pro": {"heading": head, "items": items.iter().map(|i| &i.1).collect::<Vec<_>>()}});
-    Some(Flow { director: None, public, api: Map::new(), prompt: None, inputs: vec![], outputs: vec![], labels: vec![], knobs: vec![], trim: false, pro: items.into_iter().map(|i| i.2).collect() })
+    Some(Flow { director: None, public, api: Map::new(), prompt: None, inputs: vec![], outputs: vec![], labels: vec![], knobs: vec![], trim: false, pro: items.into_iter().map(|i| i.2).collect(), optional: HashSet::new(), slots: vec![] })
 }
 
 pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow> {
     let mut c = convert(j, oi);
+    // 关着的素材加载节点：打开后接到参考节点的，做成可选口；没接到的按原样不要
+    let (opened_json, opened) = refs::open(j);
+    let mut optional: HashSet<String> = HashSet::new();
+    let j = match opened_json {
+        Some(oj) if refs::has_node(&c.api) => {
+            let mut c2 = convert(&oj, oi);
+            let (keep, stray): (Vec<String>, Vec<String>) = opened.into_iter().filter(|id| c2.api.contains_key(id)).partition(|id| refs::slot(&c2.api, id).is_some());
+            if keep.is_empty() {
+                j.clone()
+            } else {
+                for n in c2.api.values_mut() {
+                    if let Some(i) = n["inputs"].as_object_mut() {
+                        i.retain(|_, v| link_of(v).is_none_or(|l| !stray.iter().any(|x| x == l.0)));
+                    }
+                }
+                c2.api.retain(|k, _| !stray.contains(k));
+                optional.extend(keep);
+                c = c2;
+                oj
+            }
+        }
+        _ => j.clone(),
+    };
+    let j = &j;
     if !c.api.values().any(|n| is_save(s(&n["class_type"]))) {
         return pro_page(name, category, j);
     }
@@ -682,7 +760,8 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
     }
     let same_media = outputs.windows(2).all(|w| media_of_save(s(&c.api[&w[0]]["class_type"])) == media_of_save(s(&c.api[&w[1]]["class_type"])));
     let out = media_of_save(s(&c.api.get(outputs.first()?)?["class_type"]));
-    let multi = c.api.values().any(|n| s(&n["class_type"]) == REF_NODE);
+    // 只有课程的“多参考生视频”按动态参考图处理；别的用到参考节点的工作流照常按素材口解析
+    let multi = name.starts_with("多参考生视频") && c.api.values().any(|n| s(&n["class_type"]) == REF_NODE);
     // 素材口
     let mut raw: Vec<(String, &str, &str, String)> = vec![];
     let mut masks: HashMap<String, bool> = HashMap::new(); // 口 → 是否必须涂
@@ -703,6 +782,13 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
     }
     let mut count: HashMap<&str, u32> = HashMap::new();
     let total = |t: &str| raw.iter().filter(|r| r.1 == t).count();
+    let slots: HashMap<String, (&'static str, usize)> = raw.iter().filter_map(|r| Some((r.0.clone(), refs::slot(&c.api, &r.0)?))).collect();
+    // 同一类参考接了两个以上（比如图1到图9），每个都可以不接
+    for (id, (pre, _)) in &slots {
+        if slots.values().filter(|x| x.0 == *pre).count() > 1 {
+            optional.insert(id.clone());
+        }
+    }
     let mut inputs = vec![];
     let mut pub_in = vec![];
     if !multi {
@@ -714,15 +800,24 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
                 "audio" => "音频",
                 _ => "视频",
             };
-            let l = if !label.is_empty() { label.clone() } else if total(ty) > 1 { format!("{base}{k}") } else { base.into() };
+            let label = label.trim_start_matches(|c: char| ('\u{2460}'..='\u{2473}').contains(&c) || c.is_whitespace()).to_string(); // ① 这类序号
+            let mut l = if !label.is_empty() { label.clone() } else if total(ty) > 1 { format!("{base}{k}") } else { base.into() };
+            if let Some((pre, i)) = slots.get(id).filter(|_| !refs::is_label(&l)) {
+                l = refs::label(pre, *i);
+            }
             inputs.push((format!("in_{id}"), inp.to_string()));
             let mut p = json!({"key": format!("in_{id}"), "type": ty, "label": l});
+            if optional.contains(id) {
+                p["optional"] = json!(true);
+            }
             if let Some(m) = masks.get(id) {
                 p["mask"] = json!(if *m { "required" } else { "optional" });
             }
             pub_in.push(p);
         }
     }
+    // 参考素材口按 图、视频、音频 和编号排好
+    pub_in.sort_by_key(|p| slots.get(&s(&p["key"])[3..]).map_or((0, 0), |(pre, i)| (1 + ["ref_images.ref_image_", "ref_videos.ref_video_", "ref_audios.ref_audio_"].iter().position(|x| x == pre).unwrap_or(0), *i)));
     let has = |f: &dyn Fn(&str) -> bool| c.api.values().any(|n| f(s(&n["class_type"])));
     let odd = has(&|t| t.contains("Director"));
     let director = director::find(&mut c.api, oi).map(|(d, own)| {
@@ -738,9 +833,14 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
         opts.insert(0, json!({"key": "output", "label": "输出", "values": labels.iter().cloned().chain([ALL.to_string()]).collect::<Vec<_>>()}));
     }
     // 带排版的文生图示例内容很具体，不拿它当默认
-    let no_default = multi || knobs.iter().any(|k| matches!(k.kind, Kind::Boxes));
+    let sample = |t: &str| t.contains("subject_definitions") || t.contains("<Subject") || t.chars().count() > 300;
+    let no_default = multi || knobs.iter().any(|k| matches!(k.kind, Kind::Boxes)) || (!slots.is_empty() && (refs::template(j).is_some() || prompt.as_ref().is_some_and(|(n, k)| sample(s(&c.api[n]["inputs"][k])))));
     let default = prompt.as_ref().filter(|_| !no_default).map(|(n, k)| s(&c.api[n]["inputs"][k]).to_string()).unwrap_or_default();
     let mut p = json!({"id": flow_id(name), "name": name, "category": category, "inputs": pub_in, "output": out, "hasPrompt": prompt.is_some(), "promptDefault": default, "status": status, "reason": c.errors.first()});
+    // 工作流里的提示词只是示例剧情，空着就会照它生成：必须自己写
+    if no_default && !multi && !slots.is_empty() && prompt.is_some() {
+        p["promptRequired"] = json!(true);
+    }
     if multi {
         p["dynamic"] = json!({"type": "image", "max": 9, "start": 2, "label": "参考图"});
         p["options"] = json!([{"key": "seconds", "label": "时长", "values": ["5 秒", "8 秒", "10 秒"]}, {"key": "aspect", "label": "比例", "values": ["16:9", "9:16", "1:1"]}]);
@@ -773,6 +873,19 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
             p["help"] = json!(help);
         }
     }
+    // 怎么写已经在提示词框里提示了，这里只放工作流给的模板
+    if let Some(t) = refs::template(j).filter(|_| !slots.is_empty() && p["help"].is_null()) {
+        p["help"] = json!(format!("提示词模板：{t}"));
+    }
+    // 不截取时工作流自己会剪一段，说清楚
+    for i in p["inputs"].as_array().cloned().unwrap_or_default() {
+        let id = &s(&i["key"])[3..];
+        let cut = c.api.values().find(|n| s(&n["class_type"]) == "TrimAudioDuration" && link_of(&n["inputs"]["audio"]).is_some_and(|l| l.0 == id)).and_then(|n| n["inputs"]["duration"].as_f64());
+        if let Some(d) = cut {
+            let line = format!("{}不截取时只用前 {} 秒，要用别的段落就在音频素材上填起止秒。", s(&i["label"]), d);
+            p["help"] = json!(format!("{}{line}", p["help"].as_str().unwrap_or("")));
+        }
+    }
     // 缺什么说清楚，不能都叫“适配中”
     let lack = |k: &str| -> Vec<&str> {
         let mut l: Vec<&str> = c.errors.iter().filter_map(|e| e.strip_prefix(k)).filter(|x| !x.is_empty()).collect();
@@ -791,7 +904,8 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
         inputs.clear(); // 工作流里的素材节点只作展示，素材都来自分镜
         d.describe(c.api[&d.id]["inputs"].as_object().unwrap(), &mut p);
     }
-    Some(Flow { director, public: p, api: c.api, prompt, inputs, outputs, labels, knobs, trim: oi["TrimAudioDuration"].is_object(), pro: vec![] })
+    let slots = slots.into_iter().map(|(id, _)| format!("in_{id}")).collect();
+    Some(Flow { director, public: p, api: c.api, prompt, inputs, outputs, labels, knobs, trim: oi["TrimAudioDuration"].is_object(), pro: vec![], optional: optional.into_iter().map(|id| format!("in_{id}")).collect(), slots })
 }
 
 /// 学员的一次填写。素材已是实例里的文件名
@@ -931,6 +1045,18 @@ impl Flow {
                 if !self.trim {
                     return Err(err("BAD_REQUEST", "这台实例不支持截取音频，清空起止秒再试"));
                 }
+                // 工作流本来就接了截取节点：直接改它，免得剪两次
+                let own: Vec<String> = api.iter().filter(|(_, n)| s(&n["class_type"]) == "TrimAudioDuration" && link_of(&n["inputs"]["audio"]) == Some((id, 0))).map(|x| x.0.clone()).collect();
+                let users = api.values().flat_map(|n| n["inputs"].as_object().into_iter().flatten()).filter(|(_, v)| link_of(v) == Some((id, 0))).count();
+                if !own.is_empty() && own.len() == users {
+                    for k in own {
+                        api[&k]["inputs"]["start_index"] = json!(a);
+                        if let Some(b) = b {
+                            api[&k]["inputs"]["duration"] = json!(b - a);
+                        }
+                    }
+                    return Ok(());
+                }
                 // 在加载节点后面插一个截取，原来接它的都改接截取后的
                 let new = format!("canvas_trim_{id}");
                 for n in api.values_mut() {
@@ -948,12 +1074,30 @@ impl Flow {
     }
     pub fn fill(&self, f: &Fill) -> Res<Map<String, Value>> {
         let mut api = self.api.clone();
+        let mut skip = vec![];
         for (port, inp) in &self.inputs {
-            let name = f.files.get(port).ok_or_else(|| err("BAD_REQUEST", "还有素材没连"))?;
+            let Some(name) = f.files.get(port) else {
+                if self.optional.contains(port) {
+                    skip.push(port[3..].to_string());
+                    continue;
+                }
+                return Err(err("BAD_REQUEST", "还有素材没连"));
+            };
             api[&port[3..]]["inputs"][inp] = json!(name);
             self.trim(&mut api, &port[3..], &f.trims[port])?;
         }
-        let p = f.prompt.trim();
+        if !self.optional.is_empty() && skip.len() == self.optional.len() && self.inputs.iter().all(|i| self.optional.contains(&i.0)) {
+            return Err(err("BAD_REQUEST", "至少接一个素材"));
+        }
+        refs::prune(&mut api, &skip);
+        // 按填写后的位置换标记：图1 没接时，图2 就是第 1 张
+        let names: Vec<(String, &'static str, usize)> = self.slots.iter().filter_map(|port| {
+            let l = arr(&self.public["inputs"]).iter().find(|i| i["key"] == json!(port))?["label"].as_str()?.to_string();
+            let (pre, i) = refs::slot(&api, &port[3..])?;
+            Some((l, pre, i))
+        }).collect();
+        let tagged = refs::tags(f.prompt.trim(), &names);
+        let p = tagged.as_str();
         if let Some(d) = &self.director {
             d.apply(&mut api, f.shots, p, f.options, f.files, f.trims)?;
         }
@@ -990,7 +1134,7 @@ impl Flow {
                 api[n]["inputs"][k] = json!(p);
             }
         }
-        if p.is_empty() && self.knobs.iter().any(|k| matches!(k.kind, Kind::Boxes)) {
+        if p.is_empty() && (self.public["promptRequired"] == json!(true) || self.knobs.iter().any(|k| matches!(k.kind, Kind::Boxes))) {
             return Err(err("BAD_REQUEST", "请填写提示词"));
         }
         for k in &self.knobs {
@@ -1139,10 +1283,44 @@ mod tests {
     fn real_xgc() {
         let Ok(dir) = std::env::var("XGC_SCAN") else { return };
         let oi: Value = serde_json::from_slice(&std::fs::read(format!("{dir}/object_info.json")).unwrap()).unwrap();
-        for f in ["文生图", "多参考生视频", "参考图生图", "MiniMax-H3-Image__MiniMax-H3-Image-Official-edit", "MiniMax-H3-Image__MiniMax-H3-Image-Official-t2i"] {
-            let j = serde_json::from_slice(&std::fs::read(format!("{dir}/{f}.json")).unwrap()).unwrap();
-            let x = analyse(f, "全部工作流", &j, &oi).unwrap();
-            println!("{f} {} | {} | {} | 口 {} | 提示词 {:?} {:.30?} | 节点 {}", x.public["options"], x.public["status"], x.public["reason"], x.public["inputs"], x.prompt, s(&x.public["promptDefault"]), x.api.len());
+        // 目录下的工作流全看一遍（有 workflows 子目录就读它）
+        let wf = if std::path::Path::new(&format!("{dir}/workflows")).is_dir() { format!("{dir}/workflows") } else { dir.clone() };
+        let mut names: Vec<String> = std::fs::read_dir(&wf).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".json") && n != "object_info.json").collect();
+        names.sort();
+        for n in names {
+            let f = n.trim_end_matches(".json");
+            let j = serde_json::from_slice(&std::fs::read(format!("{wf}/{n}")).unwrap()).unwrap();
+            let c = convert(&j, &oi);
+            let Some(x) = analyse(f, "全部工作流", &j, &oi) else { println!("{f} 无输出"); continue };
+            println!("== {f}\n  状态 {} | {} | 错误 {:?}\n  口 {}\n  参数 {}\n  提示词 {:?} {:.60?} | 节点 {} | 动态 {}", x.public["status"], x.public["reason"], c.errors, x.public["inputs"], x.public["options"], x.prompt, s(&x.public["promptDefault"]), x.api.len(), x.public["dynamic"]);
+            if let Ok(d) = std::env::var("XGC_DUMP") {
+                std::fs::write(format!("{d}/{f}.api.json"), serde_json::to_string_pretty(&x.api).unwrap()).unwrap();
+                std::fs::write(format!("{d}/{f}.public.json"), serde_json::to_string_pretty(&x.public).unwrap()).unwrap();
+            }
+            // 填一次：可选口只接一部分，参数都改一改，核对去掉的口、编号、标记和连线
+            let ports = arr(&x.public["inputs"]);
+            let take = |p: &&Value| !p["optional"].as_bool().unwrap_or(false) || ["图1", "图3", "音2"].contains(&s(&p["label"]));
+            let files: HashMap<String, String> = ports.iter().filter(take).map(|p| (s(&p["key"]).to_string(), format!("canvas_{}", s(&p["label"])))).collect();
+            let o = json!({"size": "1024x576", "seconds": "20", "edge": "960", "scale": "2", "output": "全部", "402.pace": "1.1", "402.emotion": "温柔"});
+            let a = x.fill(&Fill { prompt: "图1 在左，图3 在右，音2 是配乐，图5 不动，视频1 的动作", files: &files, refs: &[], options: &o, shots: &[], trims: &Value::Null, seed: 1 }).unwrap();
+            for (k, v) in a.iter().flat_map(|(k, n)| n["inputs"].as_object().unwrap().values().map(move |v| (k, v))) {
+                if let Some(l) = link_of(v) {
+                    assert!(a.contains_key(l.0), "{f} {k} 断线 {}", l.0);
+                }
+            }
+            let r = a.values().find(|n| s(&n["class_type"]) == REF_NODE).map(|n| {
+                let i = n["inputs"].as_object().unwrap();
+                let refs: Vec<String> = i.iter().filter(|(k, _)| k.contains('.')).map(|(k, v)| format!("{k}←{}", v[0])).collect();
+                (refs, link_of(&n["inputs"]["prompt"]).and_then(|l| a[l.0]["inputs"].as_object()?.values().find(|v| v.is_string()).cloned()))
+            });
+            let size: Vec<String> = a.values().filter(|n| s(&n["class_type"]) == "easy mathInt").map(|n| n["inputs"]["a"].to_string()).collect();
+            println!("  填写后 节点 {} | 参考 {:?}\n  数值 {:?} | 最大边长 {:?}", a.len(), r, size, a.values().find(|n| s(&n["_meta"]["title"]) == "最大边长").map(|n| &n["inputs"]));
+        }
+        if let Ok(f) = std::env::var("XGC_PRINT") {
+            let j: Value = serde_json::from_slice(&std::fs::read(format!("{wf}/{f}.json")).unwrap()).unwrap();
+            let x = analyse(&f, "全部工作流", &j, &oi).unwrap();
+            let (n, k) = x.prompt.clone().unwrap();
+            println!("{} | {}", x.public["help"], s(&x.api[&n]["inputs"][&k]).chars().take(80).collect::<String>());
         }
     }
     /// 用真实镜像扫描结果核对：CANVAS_SCAN=扫描目录

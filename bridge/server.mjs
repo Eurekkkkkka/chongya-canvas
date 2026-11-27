@@ -14,6 +14,7 @@ const STATUS = { AUTH: 401, NO_TOKEN: 409, NOT_FOUND: 404, BAD_REQUEST: 400, TOO
 export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions = {}, secrets = vault(dataDir), dist = path.join(here, "../dist"), demoDelay = 900 }) {
   const session = crypto.randomBytes(24).toString("hex");
   const catalog = JSON.parse(readFileSync(path.join(here, "data/catalog.json"), "utf8"));
+  if (process.env.CANVAS_EXTRA) catalog.push(...JSON.parse(readFileSync(process.env.CANVAS_EXTRA, "utf8"))); // 开发用：多加几条工作流
   const tasks = new Map();
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
   const sample = crypto.createHash("sha256").update(png).digest("hex").slice(0, 32) + ".png";
