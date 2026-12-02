@@ -12,9 +12,13 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, Weak,
+    },
+    time::Duration,
 };
 
 const FOLDER: &str = "按用途分类（最常使用）/";
@@ -29,7 +33,19 @@ pub struct Session {
     image: Option<String>, // 平台说的镜像编号
     flows: Vec<Flow>,
     info: Value,
+    client: String, // 提交任务和收进度用同一个编号，ComfyUI 只把进度发给它
 }
+/// 正在跑的任务在 ComfyUI 里走到哪了
+#[derive(Default)]
+struct Live {
+    titles: HashMap<String, String>,
+    total: usize,
+    done: HashSet<String>,
+    node: Option<String>,
+    value: f64,
+    max: f64,
+}
+type Lives = Arc<Mutex<HashMap<String, Live>>>;
 #[derive(Serialize, Deserialize, Clone)]
 struct Rec {
     prompt_id: String,
@@ -55,6 +71,9 @@ pub struct Engine {
     media: Mutex<()>,
     dir: PathBuf,
     key: Vec<u8>, // 镜像鉴权公钥
+    live: Lives,
+    cur: Arc<Mutex<Option<Weak<Session>>>>,
+    gen: Arc<AtomicU64>, // 换实例或断开时加一，旧的进度连接自己退出
 }
 
 impl Engine {
@@ -85,6 +104,8 @@ impl Engine {
     }
     pub fn disconnect(&self) {
         *self.session.lock().unwrap() = None;
+        *self.cur.lock().unwrap() = None;
+        self.gen.fetch_add(1, Ordering::SeqCst);
     }
     pub fn status(&self) -> Value {
         match self.current() {
@@ -121,7 +142,11 @@ impl Engine {
         let (flows, seal) = load(&c, &self.key, image.as_deref()).await?;
         let g = &stats["devices"][0];
         let info = json!({"gpu": g["name"].as_str().map(|n| n.trim_start_matches("cuda:0 ").split(" : ").next().unwrap_or(n).replace("NVIDIA GeForce ", "")), "vramGB": g["vram_total"].as_f64().map(|v| (v / 1073741824.0).round()), "comfy": stats["system"]["comfyui_version"], "image": seal});
-        *self.session.lock().unwrap() = Some(Arc::new(Session { key, name, comfy: c, image, flows, info }));
+        let client = format!("course-canvas-{}", uuid::Uuid::new_v4().simple());
+        let s = Arc::new(Session { key, name, comfy: c, image, flows, info, client: client.clone() });
+        *self.cur.lock().unwrap() = Some(Arc::downgrade(&s));
+        *self.session.lock().unwrap() = Some(s);
+        self.watch(client);
         Ok(self.status())
     }
     pub async fn refresh(&self) -> Res<Value> {
@@ -134,7 +159,11 @@ impl Engine {
         drop(s);
         let old = g.take().ok_or_else(|| err("NOT_CONNECTED", "连接已断开"))?;
         match Arc::try_unwrap(old) {
-            Ok(o) => *g = Some(Arc::new(Session { flows, info, ..o })),
+            Ok(o) => {
+                let s = Arc::new(Session { flows, info, ..o });
+                *self.cur.lock().unwrap() = Some(Arc::downgrade(&s));
+                *g = Some(s);
+            }
             Err(o) => {
                 *g = Some(o);
                 return Err(err("BUSY", "有任务正在查询，稍后再刷新"));
@@ -253,7 +282,12 @@ impl Engine {
         }
         let mut refs = vec![];
         for r in b["refs"].as_array().into_iter().flatten() {
-            refs.push((r["name"].as_str().unwrap_or("").to_string(), self.upload(&s, store, r["asset"].as_str().unwrap_or("")).await?));
+            let kind = match r["type"].as_str() {
+                Some("video") => "video",
+                Some("audio") => "audio",
+                _ => "image",
+            };
+            refs.push((r["name"].as_str().unwrap_or("").to_string(), self.upload(&s, store, r["asset"].as_str().unwrap_or("")).await?, kind.to_string()));
         }
         // 导演台：分镜按顺序来，素材按模式带
         let mut shots = vec![];
@@ -278,11 +312,18 @@ impl Engine {
         let rec = Rec { prompt_id: prompt_id.clone(), session: s.key.clone(), workflow: f.id().into(), output: f.media().into(), results: None, cancelled: false, failed: None, title: Some(s_of(&f.public["name"])), at: 0, warn: None };
         self.tasks.lock().unwrap().insert(id.clone(), rec);
         self.save_tasks()?;
-        let r = s.comfy.post("/prompt", &json!({"prompt": api, "prompt_id": prompt_id, "client_id": "course-canvas"})).await;
+        let titles = api.iter().map(|(k, n)| (k.clone(), n["_meta"]["title"].as_str().or(n["class_type"].as_str()).unwrap_or(k).to_string())).collect();
+        self.live.lock().unwrap().insert(prompt_id.clone(), Live { titles, total: api.len(), ..Default::default() });
+        let r = s.comfy.post("/prompt", &json!({"prompt": api, "prompt_id": prompt_id, "client_id": s.client})).await;
         match r {
             Ok(r) if r.status == 200 => {
                 // 老版本可能不认自带的任务号，以返回的为准
                 if let Some(p) = r.json()?["prompt_id"].as_str() {
+                    let mut l = self.live.lock().unwrap();
+                    if let Some(x) = l.remove(&prompt_id) {
+                        l.insert(p.into(), x);
+                    }
+                    drop(l);
                     if let Some(t) = self.tasks.lock().unwrap().get_mut(&id) {
                         t.prompt_id = p.into();
                     }
@@ -304,7 +345,17 @@ impl Engine {
     }
     fn view(&self, id: &str, status: &str, ahead: usize) -> Res<Value> {
         let t = self.tasks.lock().unwrap().get(id).cloned().ok_or_else(|| err("UNKNOWN_TASK", "结果未知，请确认后再重新生成"))?;
-        Ok(json!({"id": id, "workflowId": t.workflow, "output": t.output, "status": status, "progress": null, "ahead": ahead, "results": t.results, "message": t.failed, "warn": t.warn}))
+        let mut l = self.live.lock().unwrap();
+        let (progress, stage) = match (status, l.get(&t.prompt_id)) {
+            ("running", Some(x)) => stage(x),
+            ("running" | "queued", _) => (Value::Null, Value::Null),
+            _ => {
+                l.remove(&t.prompt_id); // 结束了就不用再记
+                (Value::Null, Value::Null)
+            }
+        };
+        drop(l);
+        Ok(json!({"id": id, "workflowId": t.workflow, "output": t.output, "status": status, "progress": progress, "stage": stage, "ahead": ahead, "results": t.results, "message": t.failed, "warn": t.warn}))
     }
     fn fail(&self, id: &str, m: &str) -> Res<Value> {
         if let Some(t) = self.tasks.lock().unwrap().get_mut(id) {
@@ -454,6 +505,90 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// 一直开着到 ComfyUI 的 WebSocket，收执行进度；断了过几秒重连
+    fn watch(&self, client: String) {
+        let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let (g, cur, live) = (self.gen.clone(), self.cur.clone(), self.live.clone());
+        tauri::async_runtime::spawn(async move {
+            use futures_util::StreamExt;
+            while g.load(Ordering::SeqCst) == gen {
+                let Some(s) = cur.lock().unwrap().as_ref().and_then(Weak::upgrade) else { break };
+                let port = s.comfy.port;
+                let io = s.comfy.stream().await;
+                drop(s);
+                if let Ok(io) = io {
+                    let url = format!("ws://127.0.0.1:{port}/ws?clientId={client}");
+                    if let Ok(Ok((mut ws, _))) = tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::client_async(url, io)).await {
+                        // 太久没消息也重连一次，免得连接悄悄断了还在等
+                        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(120), ws.next()).await {
+                            if g.load(Ordering::SeqCst) != gen {
+                                return;
+                            }
+                            if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
+                                if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
+                                    on_message(&mut live.lock().unwrap(), &v);
+                                }
+                            }
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+        });
+    }
+}
+/// ComfyUI 的执行消息记到对应任务上
+fn on_message(live: &mut HashMap<String, Live>, m: &Value) {
+    let d = &m["data"];
+    let Some(l) = d["prompt_id"].as_str().and_then(|p| live.get_mut(p)) else { return };
+    let id = |v: &Value| v.as_str().map(String::from).or_else(|| v.as_i64().map(|x| x.to_string()));
+    match m["type"].as_str().unwrap_or("") {
+        "execution_cached" => l.done.extend(d["nodes"].as_array().into_iter().flatten().filter_map(id)),
+        "executing" => {
+            if let Some(prev) = l.node.take() {
+                l.done.insert(prev);
+            }
+            l.node = id(&d["node"]);
+            (l.value, l.max) = (0.0, 0.0);
+        }
+        "progress" => {
+            if let Some(n) = id(&d["node"]) {
+                l.node = Some(n);
+            }
+            (l.value, l.max) = (d["value"].as_f64().unwrap_or(0.0), d["max"].as_f64().unwrap_or(0.0));
+        }
+        "executed" => l.done.extend(id(&d["node"])),
+        // 新版 ComfyUI 一次给出所有节点的状态
+        "progress_state" => {
+            for (k, v) in d["nodes"].as_object().into_iter().flatten() {
+                let k = id(&v["display_node_id"]).filter(|x| l.titles.contains_key(x)).unwrap_or_else(|| k.clone());
+                match v["state"].as_str() {
+                    Some("finished") => {
+                        l.done.insert(k);
+                    }
+                    Some("running") => {
+                        (l.value, l.max) = (v["value"].as_f64().unwrap_or(0.0), v["max"].as_f64().unwrap_or(0.0));
+                        l.node = Some(k);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+/// 百分比，以及“第几个节点、在做什么”
+fn stage(l: &Live) -> (Value, Value) {
+    let total = l.total.max(1);
+    let done = l.done.iter().filter(|k| l.titles.contains_key(*k)).count().min(total);
+    let running = l.node.as_ref().filter(|n| !l.done.contains(*n));
+    let step = if running.is_some() && l.max > 0.0 { (l.value / l.max).clamp(0.0, 1.0) } else { 0.0 };
+    let pct = (((done as f64 + step) / total as f64) * 100.0).floor().min(99.0);
+    let title = running.map(|n| l.titles.get(n).cloned().unwrap_or_else(|| n.clone()));
+    let st = json!({"done": done, "total": total, "node": title, "value": l.value, "max": if running.is_some() { l.max } else { 0.0 }});
+    (json!(pct), st)
+}
 fn s_of(v: &Value) -> String {
     v.as_str().unwrap_or("").into()
 }
@@ -750,5 +885,66 @@ pub mod tests {
         assert!(execution_error(&json!([["execution_error", {"exception_message": "[Errno 2] No such file or directory: '/root/models/vae/ae.safetensors'", "node_type": "V"}]])).contains("缺模型 ae.safetensors"));
         assert!(!execution_error(&json!([["execution_error", {"exception_message": "Error while deserializing header of a.safetensors", "node_type": "V"}]])).contains("公模库"));
         assert!(reject(&json!({"node_errors": {"1": {"class_type": "UNETLoader", "errors": [{"details": "unet_name: 'x' not in list"}]}}})).contains("UNETLoader"));
+    }
+}
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    fn live() -> HashMap<String, Live> {
+        let titles = [("1", "加载图片"), ("2", "K采样器"), ("3", "VAE解码"), ("4", "保存")].map(|(a, b)| (a.to_string(), b.to_string())).into();
+        HashMap::from([("P".to_string(), Live { titles, total: 4, ..Default::default() })])
+    }
+    #[test]
+    fn counts_nodes_and_steps() {
+        let mut l = live();
+        on_message(&mut l, &json!({"type": "execution_cached", "data": {"prompt_id": "P", "nodes": ["1"]}}));
+        on_message(&mut l, &json!({"type": "executing", "data": {"prompt_id": "P", "node": "2"}}));
+        on_message(&mut l, &json!({"type": "progress", "data": {"prompt_id": "P", "node": "2", "value": 10, "max": 20}}));
+        on_message(&mut l, &json!({"type": "progress", "data": {"prompt_id": "别的", "node": "2", "value": 19, "max": 20}}));
+        let (p, s) = stage(&l["P"]);
+        assert_eq!((p, s), (json!(37.0), json!({"done": 1, "total": 4, "node": "K采样器", "value": 10.0, "max": 20.0})));
+        on_message(&mut l, &json!({"type": "executing", "data": {"prompt_id": "P", "node": "3"}}));
+        assert_eq!(stage(&l["P"]).1["node"], json!("VAE解码"));
+        assert_eq!(stage(&l["P"]).1["done"], json!(2));
+        // 新版一次给全部状态
+        on_message(&mut l, &json!({"type": "progress_state", "data": {"prompt_id": "P", "nodes": {"3": {"state": "finished"}, "4": {"state": "running", "value": 0, "max": 1}}}}));
+        assert_eq!(stage(&l["P"]).1, json!({"done": 3, "total": 4, "node": "保存", "value": 0.0, "max": 1.0}));
+    }
+    #[tokio::test]
+    async fn websocket_progress() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = l.local_addr().unwrap().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            use futures_util::SinkExt;
+            let (s, _) = l.accept().await.unwrap();
+            let mut path = String::new();
+            let mut ws = tokio_tungstenite::accept_hdr_async(s, |r: &tokio_tungstenite::tungstenite::handshake::server::Request, res| {
+                path = r.uri().to_string();
+                Ok(res)
+            })
+            .await
+            .unwrap();
+            let _ = tx.send(path);
+            for m in [json!({"type": "status", "data": {}}), json!({"type": "executing", "data": {"prompt_id": "P", "node": "2"}}), json!({"type": "progress", "data": {"prompt_id": "P", "node": "2", "value": 5, "max": 20}})] {
+                ws.send(tokio_tungstenite::tungstenite::Message::Text(m.to_string().into())).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let e = Engine::new(std::env::temp_dir());
+        let s = Arc::new(Session { key: "k".into(), name: "n".into(), comfy: Comfy::tcp(a), image: None, flows: vec![], info: Value::Null, client: "course-canvas-x".into() });
+        *e.cur.lock().unwrap() = Some(Arc::downgrade(&s));
+        *e.session.lock().unwrap() = Some(s);
+        e.live.lock().unwrap().extend(live());
+        e.watch("course-canvas-x".into());
+        assert_eq!(rx.await.unwrap(), "/ws?clientId=course-canvas-x");
+        for _ in 0..50 {
+            if e.live.lock().unwrap()["P"].max > 0.0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(stage(&e.live.lock().unwrap()["P"]).1["value"], json!(5.0));
+        e.disconnect();
     }
 }

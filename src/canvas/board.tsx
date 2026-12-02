@@ -190,7 +190,7 @@ export function Board() {
       const used = new Set(useStore.getState().edges.filter((e) => e.to === to).map((e) => e.port));
       const all = [...card.querySelectorAll<HTMLElement>('[data-port*="|in|"]')].filter((el) => el.querySelector<HTMLElement>(".port-dot")?.dataset.type === type).map((el) => {
         const r = el.getBoundingClientRect(), port = el.dataset.port!.split("|")[2];
-        return { key: el.dataset.port!, free: !used.has(port), add: port === "*", near: Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y), dy: Math.abs(r.top + r.height / 2 - y) };
+        return { key: el.dataset.port!, free: !used.has(port), add: port.startsWith("*"), near: Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y), dy: Math.abs(r.top + r.height / 2 - y) };
       }).sort((p, q) => p.dy - q.dy);
       return (all.find((p) => p.near < 22) ?? all.find((p) => p.free && !p.add) ?? all.find((p) => p.add) ?? all[0])?.key ?? null;
     };
@@ -205,7 +205,7 @@ export function Board() {
         const key = snap(u.clientX, u.clientY);
         if (key) {
           const [to, , port] = key.split("|");
-          return void useStore.getState().connect(id, to, port === "*" ? useStore.getState().addRef(to) ?? "" : port);
+          return void useStore.getState().connect(id, to, port.startsWith("*") ? useStore.getState().addRef(to, (port.slice(1) || undefined) as MediaType | undefined) ?? "" : port);
         }
         const over = el?.closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
         if (over && over !== id) return void useStore.setState({ notice: `这个节点没有可接${typeName(type)}的输入` });
@@ -251,7 +251,7 @@ export function Board() {
     const id = s.addWorkflow(w, { x: p.world.x, y: p.world.y - 30 });
     if (!p.from) return;
     const n = g().nodes.find((x) => x.id === id)!;
-    const port = p.type === "text" ? PROMPT : w.inputs.find((i) => i.type === p.type)?.key ?? n.refs[0];
+    const port = p.type === "text" ? PROMPT : w.inputs.find((i) => i.type === p.type)?.key ?? (p.type === w.dynamic?.type ? n.refs[0] : w.dynamic?.more?.some((g) => g.type === p.type) ? s.addRef(id, p.type) : null);
     if (port) s.connect(p.from, id, port);
   };
   const askRun = (title: string, ids: string[]) => {

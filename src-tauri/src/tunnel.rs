@@ -34,6 +34,8 @@ enum Transport {
     #[cfg(test)]
     Tcp(String),
 }
+pub trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
 pub struct Comfy {
     t: Transport,
     pub port: u32,
@@ -100,6 +102,17 @@ impl Comfy {
         };
         let _ = lost as fn(std::io::Error) -> crate::ApiError;
         tokio::time::timeout(Duration::from_secs(secs), work).await.map_err(|_| err("LOST", "实例没有响应"))?
+    }
+    /// 一条到 ComfyUI 的原始连接（给 WebSocket 用）
+    pub async fn stream(&self) -> Res<Box<dyn Io>> {
+        match &self.t {
+            Transport::Ssh(h) => {
+                let ch = tokio::time::timeout(Duration::from_secs(20), h.channel_open_direct_tcpip("127.0.0.1", self.port, "127.0.0.1", 0)).await.map_err(|_| err("LOST", "实例没有响应"))?.map_err(|_| err("LOST", "和实例的连接断了"))?;
+                Ok(Box::new(ch.into_stream()))
+            }
+            #[cfg(test)]
+            Transport::Tcp(a) => Ok(Box::new(tokio::net::TcpStream::connect(a.as_str()).await.map_err(|_| err("LOST", "连不上"))?)),
+        }
     }
     pub async fn get(&self, path: &str) -> Res<Reply> {
         self.request("GET", path, None, Bytes::new(), 60).await

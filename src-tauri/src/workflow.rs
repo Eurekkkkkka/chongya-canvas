@@ -547,7 +547,8 @@ fn controls(api: &mut Map<String, Value>, oi: &Value, knobs: &mut Vec<Knob>, opt
         (t.contains("时长") || t.contains('秒')).then(|| (id.clone(), k, d))
     });
     if let Some((id, k, d)) = found {
-        let max = (d * 2.0).clamp(10.0, 60.0).max(d);
+        let h3 = api.values().any(|n| s(&n["class_type"]) == REF_NODE);
+        let max = if h3 { 15.0_f64.max(d) } else { (d * 2.0).clamp(10.0, 60.0).max(d) };
         opts.push(json!({"key": "seconds", "label": "生成秒数", "kind": "number", "min": 1, "max": max, "step": 1, "values": [d.to_string()], "note": "越长越慢、越占显存，超过 5 秒动作可能重复"}));
         knobs.push(Knob { key: "seconds".into(), node: id, input: k.into(), kind: Kind::Number { min: 1.0, max, int: true } });
     }
@@ -842,8 +843,24 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
         p["promptRequired"] = json!(true);
     }
     if multi {
-        p["dynamic"] = json!({"type": "image", "max": 9, "start": 2, "label": "参考图"});
-        p["options"] = json!([{"key": "seconds", "label": "时长", "values": ["5 秒", "8 秒", "10 秒"]}, {"key": "aspect", "label": "比例", "values": ["16:9", "9:16", "1:1"]}]);
+        let has = |k: &str| oi[k].is_object();
+        let mut more = vec![];
+        if has("VHS_LoadVideo") && has("ImageScaleToMaxDimension") {
+            more.push(json!({"type": "video", "max": 3, "label": "参考视频"}));
+        }
+        if has("LoadAudio") {
+            more.push(json!({"type": "audio", "max": 3, "label": "参考音频"}));
+        }
+        p["dynamic"] = json!({"type": "image", "max": 9, "start": 2, "label": "参考图", "more": more});
+        // 工作流自己有时长、尺寸控件就用它的，没有才给固定档位
+        let mut fixed = vec![];
+        if !knobs.iter().any(|k| k.key == "seconds") {
+            fixed.push(json!({"key": "seconds", "label": "时长", "values": ["5 秒", "8 秒", "10 秒", "15 秒"]}));
+        }
+        if !knobs.iter().any(|k| k.key == "size") && c.api.values().any(|n| s(&n["class_type"]) == "ResolutionSelector") {
+            fixed.push(json!({"key": "aspect", "label": "比例", "values": ["16:9", "9:16", "1:1"]}));
+        }
+        opts.extend(fixed);
     }
     for i in p["inputs"].as_array_mut().into_iter().flatten() {
         let role = opts.iter().find_map(|o| if o["kind"] != json!("place") { None } else if o["bg"] == i["key"] { Some("背景图") } else if o["fg"] == i["key"] { Some("主体图") } else { None });
@@ -912,7 +929,7 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
 pub struct Fill<'a> {
     pub prompt: &'a str,
     pub files: &'a HashMap<String, String>,
-    pub refs: &'a [(String, String)], // (起的名字, 文件名)
+    pub refs: &'a [(String, String, String)], // (起的名字, 文件名, image/video/audio)
     pub options: &'a Value,
     pub shots: &'a [director::Shot],
     pub trims: &'a Value, // 口 → 音频起止秒，或视频的总帧数、起始帧、每秒帧数
@@ -1104,31 +1121,60 @@ impl Flow {
         let multi = self.director.is_none() && self.public["dynamic"].is_object();
         if let Some((n, k)) = &self.prompt {
             if multi {
-                if f.refs.is_empty() || f.refs.len() > 9 || p.is_empty() {
-                    return Err(err("BAD_REQUEST", "需要 1–9 张参考图和镜头描述"));
+                let count = |t: &str| f.refs.iter().filter(|r| r.2 == t).count();
+                let (ni, nv, na) = (count("image"), count("video"), count("audio"));
+                if f.refs.is_empty() || ni > 9 || nv > 3 || na > 3 || p.is_empty() {
+                    return Err(err("BAD_REQUEST", "需要至少一个参考（图最多 9 张，视频、音频各最多 3 个）和镜头描述"));
                 }
                 api[n]["inputs"][k] = json!(reference_prompt(p, f.refs));
                 let i = api[n]["inputs"].as_object_mut().unwrap();
-                i.retain(|k, _| !k.starts_with("ref_images."));
-                for x in 0..f.refs.len() {
-                    i.insert(format!("ref_images.ref_image_{x}"), json!([format!("canvas_ref_{x}"), 0]));
-                }
-                let frames = match s(&f.options["seconds"]) {
-                    "8 秒" => 192,
-                    "10 秒" => 243,
-                    _ => 124,
-                }; // 帧数只能是 17k+5
-                i.insert("length".into(), json!(frames));
+                i.retain(|k, _| !["ref_images.", "ref_videos.", "ref_video_audios.", "ref_audios."].iter().any(|x| k.starts_with(x)));
+                let (mut xi, mut xv, mut xa) = (0, 0, 0);
+                let mut add = vec![];
                 for (x, r) in f.refs.iter().enumerate() {
-                    api.insert(format!("canvas_ref_{x}"), json!({"class_type": "LoadImage", "inputs": {"image": r.1}}));
+                    let id = format!("canvas_ref_{x}");
+                    match r.2.as_str() {
+                        "video" => {
+                            // 按 24 帧读，最多 15 秒；长边缩到 1280 免得太占显存
+                            add.push((id.clone(), json!({"class_type": "VHS_LoadVideo", "inputs": {"video": r.1, "force_rate": 24, "custom_width": 0, "custom_height": 0, "frame_load_cap": 360, "skip_first_frames": 0, "select_every_nth": 1, "format": "AnimateDiff"}})));
+                            add.push((format!("{id}_s"), json!({"class_type": "ImageScaleToMaxDimension", "inputs": {"image": [id, 0], "upscale_method": "area", "largest_size": 1280}})));
+                            i.insert(format!("ref_videos.ref_video_{xv}"), json!([format!("{id}_s"), 0]));
+                            i.insert(format!("ref_video_audios.ref_video_audio_{xv}"), json!([id, 2]));
+                            xv += 1;
+                        }
+                        "audio" => {
+                            add.push((id.clone(), json!({"class_type": "LoadAudio", "inputs": {"audio": r.1}})));
+                            i.insert(format!("ref_audios.ref_audio_{xa}"), json!([id, 0]));
+                            xa += 1;
+                        }
+                        _ => {
+                            add.push((id.clone(), json!({"class_type": "LoadImage", "inputs": {"image": r.1}})));
+                            i.insert(format!("ref_images.ref_image_{xi}"), json!([id, 0]));
+                            xi += 1;
+                        }
+                    }
                 }
+                // 工作流自己有时长控件就交给它，否则按档位填帧数（只能是 17k+5）
+                if !self.knobs.iter().any(|k| k.key == "seconds") {
+                    let frames = match s(&f.options["seconds"]) {
+                        "8 秒" => 192,
+                        "10 秒" => 243,
+                        "15 秒" => 362,
+                        _ => 124,
+                    };
+                    i.insert("length".into(), json!(frames));
+                }
+                api.extend(add);
                 let aspect = match s(&f.options["aspect"]) {
-                    "9:16" => "9:16 (Portrait Widescreen)",
-                    "1:1" => "1:1 (Square)",
-                    _ => "16:9 (Widescreen)",
+                    "9:16" => Some("9:16 (Portrait Widescreen)"),
+                    "1:1" => Some("1:1 (Square)"),
+                    "16:9" => Some("16:9 (Widescreen)"),
+                    _ => None,
                 };
                 for n in api.values_mut().filter(|n| s(&n["class_type"]) == "ResolutionSelector") {
-                    n["inputs"]["aspect_ratio"] = json!(aspect);
+                    if let Some(a) = aspect {
+                        n["inputs"]["aspect_ratio"] = json!(a);
+                    }
                 }
             } else if !p.is_empty() {
                 api[n]["inputs"][k] = json!(p);
@@ -1166,23 +1212,56 @@ impl Flow {
     }
 }
 /// H3 多参考的官方写法：先定义每张图是谁，再写镜头
-fn reference_prompt(p: &str, refs: &[(String, String)]) -> String {
-    let name = |i: usize, n: &str| if n.trim().is_empty() { format!("reference {}", i + 1) } else { n.trim().to_string() };
-    let mut t = String::from("subject_definitions:\n");
-    for (i, (n, _)) in refs.iter().enumerate() {
-        t += &format!("<Subject {0}> is \"{1}\" in <Picture {0}>. Keep its appearance exactly as in <Picture {0}>.\n", i + 1, name(i, n));
+fn reference_prompt(p: &str, refs: &[(String, String, String)]) -> String {
+    // 每类各自编号：图是 <Subject k>/<Picture k>，视频 <Video k>，音频 <Audio k>
+    let mut tagged: Vec<(String, String, &str, usize)> = vec![]; // (名字, 标记, 类别, 序号)
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for r in refs {
+        let k = seen.entry(r.2.as_str()).or_default();
+        *k += 1;
+        let (tag, word) = match r.2.as_str() {
+            "video" => (format!("<Video {k}>"), "video"),
+            "audio" => (format!("<Audio {k}>"), "audio"),
+            _ => (format!("<Subject {k}>"), "image"),
+        };
+        let name = if r.0.trim().is_empty() { format!("{word} reference {k}") } else { r.0.trim().to_string() };
+        tagged.push((name, tag, word, *k));
     }
-    let mut d = p.to_string();
-    // 长名字先换，避免“小红”误伤“小红帽”
-    let mut named: Vec<(usize, &str)> = refs.iter().enumerate().map(|(i, r)| (i, r.0.trim())).filter(|r| !r.1.is_empty()).collect();
+    let mut t = String::from("subject_definitions:\n");
+    for (n, _, _, k) in tagged.iter().filter(|x| x.2 == "image") {
+        t += &format!("<Subject {k}> is \"{n}\" in <Picture {k}>. Keep its appearance exactly as in <Picture {k}>.\n");
+    }
+    for (n, tag, _, _) in tagged.iter().filter(|x| x.2 == "video") {
+        t += &format!("{tag} is \"{n}\". Follow its motion, camera movement and timing.\n");
+    }
+    for (n, tag, _, _) in tagged.iter().filter(|x| x.2 == "audio") {
+        t += &format!("{tag} is \"{n}\". Use it as the sound reference.\n");
+    }
+    // 学员写的“图1、视频1、音频1”先换成标记
+    let names: Vec<(String, &'static str, usize)> = tagged
+        .iter()
+        .map(|(_, _, w, k)| {
+            let (l, pre) = match *w {
+                "video" => (format!("视频{k}"), "ref_videos.ref_video_"),
+                "audio" => (format!("音频{k}"), "ref_audios.ref_audio_"),
+                _ => (format!("图{k}"), "ref_images.ref_image_"),
+            };
+            (l, pre, k - 1)
+        })
+        .collect();
+    let mut d = refs::tags(p, &names);
+    // 起的名字换成“名字 (标记)”；长名字先换，避免“小红”误伤“小红帽”
+    let mut named: Vec<(usize, &str)> = tagged.iter().enumerate().map(|(i, r)| (i, r.0.as_str())).filter(|r| refs.get(r.0).is_some_and(|x| !x.0.trim().is_empty())).collect();
     named.sort_by_key(|r| std::cmp::Reverse(r.1.chars().count()));
     for (i, n) in &named {
         d = d.replace(n, &format!("\u{1}{i}\u{2}"));
     }
     for (i, n) in &named {
-        d = d.replace(&format!("\u{1}{i}\u{2}"), &format!("{n} (<Subject {}>)", i + 1));
+        d = d.replace(&format!("\u{1}{i}\u{2}"), &format!("{n} ({})", tagged[*i].1));
     }
-    t + "\nretention_analysis:\n" + &(1..=refs.len()).map(|i| format!("<Subject {i}>: fully_preserved.\n")).collect::<String>() + "No audio reference is used in this generation.\n\ndetailed_description:\n[Shot 1] " + &d + "\n"
+    let subjects = tagged.iter().filter(|x| x.2 == "image").count();
+    let sound = if tagged.iter().any(|x| x.2 == "audio") { "Follow the audio references." } else { "No audio reference is used in this generation." };
+    t + "\nretention_analysis:\n" + &(1..=subjects).map(|i| format!("<Subject {i}>: fully_preserved.\n")).collect::<String>() + sound + "\n\ndetailed_description:\n[Shot 1] " + &d + "\n"
 }
 
 #[cfg(test)]
@@ -1257,10 +1336,36 @@ mod tests {
         }
         assert!(analyse("甲", "x", &ui(), &oi()).unwrap().public["missing"].is_null());
     }
+    /// CANVAS_MULTI=多参考工作流 CANVAS_OI=object_info：图、视频、音频混着接
+    #[test]
+    fn multi_real() {
+        let (Ok(f), Ok(o)) = (std::env::var("CANVAS_MULTI"), std::env::var("CANVAS_OI")) else { return };
+        let j: Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
+        let oi: Value = serde_json::from_slice(&std::fs::read(o).unwrap()).unwrap();
+        let w = analyse("多参考生视频丨测试", "生成视频", &j, &oi).unwrap();
+        println!("状态 {} 动态 {} 参数 {}", w.public["status"], w.public["dynamic"], w.public["options"]);
+        let r = |n: &str, f: &str, k: &str| (n.to_string(), f.to_string(), k.to_string());
+        let refs = [r("小红", "a.png", "image"), r("舞蹈", "d.mp4", "video"), r("", "m.wav", "audio")];
+        let opts = json!({"seconds": "15 秒", "aspect": "9:16"});
+        let a = w.fill(&Fill { prompt: "小红跟着舞蹈跳，配乐用音频1", files: &HashMap::new(), refs: &refs, options: &opts, shots: &[], trims: &Value::Null, seed: 1 }).unwrap();
+        let (k, n) = a.iter().find(|(_, n)| n["class_type"] == json!(REF_NODE)).unwrap();
+        println!("{k} {}", serde_json::to_string_pretty(&n["inputs"]).unwrap());
+        for (k, v) in a.iter().flat_map(|(k, n)| n["inputs"].as_object().unwrap().values().map(move |v| (k, v))) {
+            if let Some(l) = link_of(v) {
+                assert!(a.contains_key(l.0), "{k} 断线 {}", l.0);
+            }
+        }
+        assert!(n["inputs"]["ref_videos.ref_video_0"].is_array() && n["inputs"]["ref_audios.ref_audio_0"].is_array());
+    }
     #[test]
     fn names_are_replaced_longest_first() {
-        let t = reference_prompt("小红帽看着小红", &[("小红".into(), "a".into()), ("小红帽".into(), "b".into())]);
+        let t = reference_prompt("小红帽看着小红", &[("小红".into(), "a".into(), "image".into()), ("小红帽".into(), "b".into(), "image".into())]);
         assert!(t.contains("小红帽 (<Subject 2>)看着小红 (<Subject 1>)"), "{t}");
+        // 视频、音频各自编号；“图1、视频1、音频1”也认
+        let r = |n: &str, k: &str| (n.to_string(), "f".to_string(), k.to_string());
+        let t = reference_prompt("小红跟着舞蹈动，配上音频1，场景用图2", &[r("小红", "image"), r("舞蹈", "video"), r("", "audio"), r("", "image")]);
+        assert!(t.contains("小红 (<Subject 1>)跟着舞蹈 (<Video 1>)动，配上<Audio 1>，场景用<Picture 2>"), "{t}");
+        assert!(t.contains("<Video 1> is \"舞蹈\"") && t.contains("<Audio 1> is \"audio reference 1\"") && t.contains("Follow the audio references.") && t.contains("<Subject 2>: fully_preserved"), "{t}");
     }
     #[test]
     fn expands_subgraph_with_promoted_values() {
@@ -1375,7 +1480,7 @@ mod tests {
                         // 按界面默认值填一遍，导出来核对
                         let files = f.inputs.iter().map(|i| (i.0.clone(), "canvas_x.png".to_string())).collect();
                         let o = json!({"place": json!({"bw": 1600, "bh": 900, "x": 0.2, "y": 0.1, "w": 0.5, "h": 0.8}).to_string(), "layout": json!([{"x":0.1,"y":0.1,"w":0.5,"h":0.2,"type":"text","text":"标题","desc":""}]).to_string(), "horizontal_angle": "90", "zoom": "3.5", "size": "1920x1080", "left": "400"});
-                        let refs = [("甲".to_string(), "r.png".to_string())];
+                        let refs = [("甲".to_string(), "r.png".to_string(), "image".to_string())];
                         let shots = ["a.png", "b.png"].map(|x| director::Shot { start: Some(x.into()), text: "镜头".into(), seconds: 4.0, ..Default::default() });
                         let a = f.fill(&Fill { prompt: "一段描述", files: &files, refs: &refs, options: &o, shots: &shots, trims: &Value::Null, seed: 1 }).unwrap();
                         if let Ok(d) = std::env::var("CANVAS_FILL") { std::fs::write(format!("{d}/{name}.json"), serde_json::to_string(&a).unwrap()).unwrap(); }

@@ -1,13 +1,13 @@
 import { create } from "zustand";
 import { nanoid } from "nanoid";
-import { api, ApiError, assetUrl, saveAsset, type OutputItem, type Connection, type MediaType, type ProItem, type ProjectFile, type TaskInput, type Workflow } from "./api";
+import { api, ApiError, assetUrl, saveAsset, type OutputItem, type Connection, type MediaType, type ProItem, type ProjectFile, type Stage, type TaskInput, type Workflow } from "./api";
 import { affected, order } from "./plan";
 import { modeOf, shotError, shotSeconds, shotText, slotsOf, totalSeconds } from "./shots";
 import { trimError, trimOf } from "./trim";
 import type { ViewportTransform } from "@/canvas/infinite-canvas";
 
 export type Result = { id: string; type: MediaType; url: string | null; label: string; demo?: boolean; text?: string; tag?: string };
-export type RunState = { status: "idle" | "queued" | "running" | "done" | "failed" | "cancelled" | "unknown"; taskId?: string; progress?: number | null; ahead?: number; message?: string };
+export type RunState = { status: "idle" | "queued" | "running" | "done" | "failed" | "cancelled" | "unknown"; taskId?: string; progress?: number | null; stage?: Stage | null; ahead?: number; message?: string };
 export type NodeData = {
   id: string; kind: "workflow" | "asset" | "pro"; x: number; y: number; title: string; workflowId?: string; def?: Workflow;
   pro?: { heading: string; items: ProItem[]; state?: "loading" | "failed" | "ok" };
@@ -49,7 +49,7 @@ type State = {
   tidy: () => void;
   connect: (from: string, to: string, port: string) => boolean;
   disconnect: (id: string) => void;
-  addRef: (id: string) => string | null;
+  addRef: (id: string, type?: MediaType) => string | null;
   removeRef: (id: string, key: string) => void;
   setMode: (id: string, mode: string) => void;
   run: (id: string) => Promise<void>;
@@ -73,11 +73,21 @@ const TYPE_NAME: Record<MediaType, string> = { image: "图片", video: "视频",
 export const typeName = (t: MediaType) => TYPE_NAME[t];
 export const isBusy = (n: NodeData) => n.run.status === "queued" || n.run.status === "running";
 const promptPort = (w?: Workflow): Port[] => (w?.hasPrompt ? [{ key: PROMPT, type: "text", label: "提示词" }] : []);
-export const workflowPorts = (w: Workflow): Port[] => [...promptPort(w), ...w.inputs, ...(w.dynamic ? [{ key: "*", type: w.dynamic.type, label: w.dynamic.label }] : [])];
+/** 可以一个个加的参考：主类型在前，其余（参考视频、参考音频）跟在后面 */
+export const refGroups = (w: Workflow) => (w.dynamic ? [{ type: w.dynamic.type, max: w.dynamic.max, label: w.dynamic.label }, ...(w.dynamic.more ?? [])] : []);
+/** 参考口的类型写在编号前缀里：ref_ 主类型，refv_ 视频，refa_ 音频 */
+export const refType = (w: Workflow, key: string): MediaType => (key.startsWith("refv_") ? "video" : key.startsWith("refa_") ? "audio" : (w.dynamic?.type ?? "image"));
+const refPrefix = (w: Workflow, t: MediaType) => (t === w.dynamic?.type ? "ref_" : t === "video" ? "refv_" : "refa_");
+/** 同类参考里排第几、叫什么 */
+export const refInfo = (n: NodeData, w: Workflow, key: string) => {
+  const t = refType(w, key), g = refGroups(w).find((x) => x.type === t);
+  return { type: t, index: n.refs.filter((k) => refType(w, k) === t).indexOf(key), label: g?.label ?? "参考" };
+};
+export const workflowPorts = (w: Workflow): Port[] => [...promptPort(w), ...w.inputs, ...refGroups(w).map((g, i) => ({ key: i ? "*" + g.type : "*", type: g.type, label: g.label }))];
 export const ports = (n: NodeData, w?: Workflow): Port[] => [
   ...promptPort(w),
   ...(w?.inputs ?? []),
-  ...(w?.director ? [...modeOf(n, w.director).ports, ...n.refs.flatMap((k, i) => slotsOf(modeOf(n, w.director!), k).map((x) => ({ key: x.port, type: x.type, label: `镜头 ${i + 1}` })))] : w?.dynamic ? n.refs.map((k, i) => ({ key: k, type: w.dynamic!.type, label: n.refNames[k] || `${w.dynamic!.label} ${i + 1}` })) : []),
+  ...(w?.director ? [...modeOf(n, w.director).ports, ...n.refs.flatMap((k, i) => slotsOf(modeOf(n, w.director!), k).map((x) => ({ key: x.port, type: x.type, label: `镜头 ${i + 1}` })))] : w?.dynamic ? n.refs.map((k) => { const r = refInfo(n, w, k); return { key: k, type: r.type, label: n.refNames[k] || `${r.label} ${r.index + 1}` }; }) : []),
 ];
 /** 反推结果常带代码框标记，接到提示词时去掉 */
 export const cleanText = (t: string) => t.replace(/^\s*```[^\n]*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
@@ -198,7 +208,7 @@ async function poll(id: string, taskId: string) {
           return g().patch(id, { results: [...cur.results, r], current: cur.results.length, run: { status: "done" } });
         }
         if (t.status === "cancelled") return g().patch(id, { run: { status: "cancelled", message: "已取消" } });
-        g().patch(id, { run: { status: t.status, taskId, progress: t.progress, ahead: t.ahead } });
+        g().patch(id, { run: { status: t.status, taskId, progress: t.progress, stage: t.stage, ahead: t.ahead } });
       } catch (e) {
         if (e instanceof ApiError && e.code === "UNKNOWN_TASK") return g().patch(id, { run: { status: "unknown", message: e.message } });
         // 断线只重查，不重提；重新连上后会接着查
@@ -405,11 +415,12 @@ export const useStore = create<State>((set, get) => ({
     get().mark();
     set((s) => ({ edges: s.edges.filter((e) => e.id !== id) }));
   },
-  addRef: (id) => {
+  addRef: (id, type) => {
     const n = get().nodes.find((x) => x.id === id), w = findWorkflow(n, get().workflows);
-    if (!n || !w?.dynamic || n.refs.length >= w.dynamic.max) return null;
+    const g = w && refGroups(w).find((x) => x.type === (type ?? w.dynamic?.type));
+    if (!n || !w?.dynamic || !g || n.refs.filter((k) => refType(w, k) === g.type).length >= g.max) return null;
     get().mark();
-    const key = "ref_" + nanoid(6);
+    const key = refPrefix(w, g.type) + nanoid(6);
     get().patch(id, { refs: [...n.refs, key] });
     return key;
   },
@@ -510,13 +521,13 @@ export const useStore = create<State>((set, get) => ({
       if (long && sum > long + 0.5) return fail(`源视频只有 ${long.toFixed(1)} 秒，镜头合计 ${sum} 秒，缩短镜头`);
     } else if (w.dynamic) {
       const used = n.refs.map(linked).filter((e): e is Edge => !!e); // 空口不提交
-      if (!used.length) return fail("至少连一张参考图");
+      if (!used.length) return fail(w.dynamic.more?.length ? "至少连一个参考" : "至少连一张参考图");
       const miss = used.find((e) => !currentResult(source(e)));
       if (miss) return fail(`先运行「${source(miss)?.title}」`);
       for (const e of used) {
         const a = asset(e);
         if (!a && s.live) return fail(`「${source(e)?.title}」还是演示结果，请重新生成`);
-        if (a) job.refs.push({ name: n.refNames[e.port] ?? "", asset: a });
+        if (a) job.refs.push({ name: n.refNames[e.port] ?? "", asset: a, type: refType(w, e.port) });
       }
     }
     if (w.hasPrompt && !w.director && (w.dynamic || w.promptRequired || (!w.inputs.length && !w.promptDefault)) && !job.prompt) return fail("请填写提示词");

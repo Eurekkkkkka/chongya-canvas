@@ -8,7 +8,7 @@ import { assetUrl, type MediaType, type WorkflowOption } from "@/lib/api";
 import { Director } from "@/canvas/director";
 import { isShotPort } from "@/lib/shots";
 import { TrimBox } from "@/canvas/trim-box";
-import { cleanText, currentResult, findWorkflow, isBusy, nodeW, optionValue, outputType, ports, PROMPT, signature, typeName, useStore, type NodeData, type Result } from "@/lib/store";
+import { cleanText, currentResult, findWorkflow, isBusy, nodeW, optionValue, outputType, ports, PROMPT, refGroups, refInfo, refType, signature, typeName, useStore, type NodeData, type Result } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export const MediaIcon = ({ type, className }: { type: MediaType; className?: string }) => {
@@ -95,10 +95,16 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
           {!busy && s.batch?.waiting.includes(n.id) && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm">等上一步完成</div>}
           {busy && (
             <div className="absolute inset-0 grid place-items-center bg-background/70 backdrop-blur-sm">
-              <div className="w-40 space-y-2.5 text-center text-sm">
+              <div className="w-44 space-y-2.5 text-center text-sm">
                 <div className="dots" data-type={out} aria-hidden><i /><i /><i /></div>
                 <div className="font-medium tabular-nums">{n.run.status === "queued" ? (n.run.ahead ? `排队中，前面 ${n.run.ahead} 个` : "提交中") : n.run.progress == null ? "生成中" : `生成中 ${n.run.progress}%`}</div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10"><div className={cn("bar h-full rounded-full transition-[width] duration-500", n.run.progress == null && n.run.status === "running" && "animate-pulse")} style={{ width: n.run.progress == null && n.run.status === "running" ? "100%" : `${n.run.progress ?? 0}%` }} /></div>
+                {n.run.status === "running" && n.run.stage && (
+                  <div className="space-y-0.5 text-muted-foreground text-xs tabular-nums">
+                    <div>第 {Math.min(n.run.stage.done + 1, n.run.stage.total)}/{n.run.stage.total} 个节点</div>
+                    {n.run.stage.node && <div className="truncate" title={n.run.stage.node}>{n.run.stage.node}{n.run.stage.max > 1 && ` · ${n.run.stage.value}/${n.run.stage.max} 步`}</div>}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -122,14 +128,14 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
               {list.map((p) => {
                 const edge = s.edges.find((e) => e.to === n.id && e.port === p.key);
                 const src = s.nodes.find((x) => x.id === edge?.from);
-                const i = n.refs.indexOf(p.key);
+                const i = n.refs.indexOf(p.key), ref = i >= 0 ? refInfo(n, w, p.key) : null, rl = ref ? `${ref.label} ${ref.index + 1}` : "";
                 return (
                   <div key={p.key} className="group/port relative flex h-9 items-center gap-2 px-3 text-xs">
                     <Handle node={n.id} port={p.key} side="in" type={p.type} />
                     <Thumb r={currentResult(src)} type={p.type} />
                     {i >= 0 ? (
                       <input
-                        aria-label={`参考图 ${i + 1} 名称`} className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 outline-none placeholder:text-muted-foreground/80 hover:bg-muted focus:bg-muted" value={n.refNames[p.key] ?? ""} placeholder={`参考图 ${i + 1}，起个名字`}
+                        aria-label={`${rl} 名称`} className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 outline-none placeholder:text-muted-foreground/80 hover:bg-muted focus:bg-muted" value={n.refNames[p.key] ?? ""} placeholder={`${rl}，起个名字`}
                         onFocus={s.mark} onChange={(e) => s.patch(n.id, { refNames: { ...n.refNames, [p.key]: e.target.value } })}
                       />
                     ) : <span className="min-w-0 flex-1 truncate px-1">{p.label}</span>}
@@ -141,11 +147,14 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
                       return <Button size="xs" variant={state === "已涂抹" ? "secondary" : "outline"} aria-label={`涂抹${p.label}`} onClick={() => setMask(p.key)}><Brush />{state}</Button>;
                     })()}
                     {edge ? <button type="button" aria-label="断开连线" className="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/port:opacity-100" onClick={() => s.disconnect(edge.id)}><X className="size-3.5" /></button>
-                      : i >= 0 && n.refs.length > 1 && <button type="button" aria-label={`移除参考图 ${i + 1}`} className="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/port:opacity-100" onClick={() => s.removeRef(n.id, p.key)}><Trash2 className="size-3.5" /></button>}
+                      : i >= 0 && n.refs.length > 1 && <button type="button" aria-label={`移除${rl}`} className="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/port:opacity-100" onClick={() => s.removeRef(n.id, p.key)}><Trash2 className="size-3.5" /></button>}
                   </div>
                 );
               })}
-              {w.dynamic && !w.director && n.refs.length < w.dynamic.max && <div className="relative flex h-8 items-center"><Handle node={n.id} port="*" side="in" type={w.dynamic.type} /><Button size="xs" variant="ghost" className="mx-2 text-muted-foreground" onClick={() => { s.addRef(n.id); }}><Plus />添加参考图 {n.refs.length}/{w.dynamic.max}</Button></div>}
+              {w.dynamic && !w.director && refGroups(w).map((g, gi) => {
+                const have = n.refs.filter((k) => refType(w, k) === g.type).length;
+                return have < g.max && <div key={g.type} className="relative flex h-8 items-center"><Handle node={n.id} port={gi ? "*" + g.type : "*"} side="in" type={g.type} /><Button size="xs" variant="ghost" className="mx-2 text-muted-foreground" onClick={() => { s.addRef(n.id, g.type); }}><Plus />添加{g.label} {have}/{g.max}</Button></div>;
+              })}
             </div>
           )}
           {w.hasPrompt && (

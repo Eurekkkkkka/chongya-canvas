@@ -63,7 +63,13 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
     if (t.cancelled) return { ...t.pub, status: "cancelled", progress: 0, demo: true };
     const now = Date.now() - t.createdAt;
     if (now < demoDelay) return { ...t.pub, status: "queued", progress: 0, demo: true };
-    if (now < demoDelay * 4) return { ...t.pub, status: "running", progress: Math.round(((now - demoDelay) / (demoDelay * 3)) * 100), demo: true };
+    if (now < demoDelay * 4) {
+      // 模拟 ComfyUI 的节点进度：12 个节点，第 5 个是采样，走 20 步
+      const f = (now - demoDelay) / (demoDelay * 3), x = f * 12, done = Math.floor(x), step = x - done;
+      const names = ["加载模型", "加载图片", "CLIP文本编码", "空Latent", "K采样器", "VAE解码", "图像缩放", "图像缩放", "合并", "预览", "VAE编码", "保存图像"];
+      const sampler = done === 4;
+      return { ...t.pub, status: "running", progress: Math.floor(f * 100), stage: { done, total: 12, node: names[done], value: sampler ? Math.floor(step * 20) : 0, max: sampler ? 20 : 0 }, demo: true };
+    }
     if (live) return { ...t.pub, status: "done", progress: 100, results: [{ type: t.pub.output, name: sample }] }; // 假装连着实例时给真素材
     return { ...t.pub, status: "done", progress: 100, demo: true };
   };

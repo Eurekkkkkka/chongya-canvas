@@ -15,12 +15,14 @@ export type Workflow = {
   status: "ready" | "adapting" | "unsupported" | "pro";
   pro?: { heading: string; items: ProItem[] };
   director?: DirectorRule;
-  dynamic?: { type: MediaType; max: number; start: number; label: string };
+  dynamic?: { type: MediaType; max: number; start: number; label: string; more?: { type: MediaType; max: number; label: string }[] };
   options?: WorkflowOption[];
 };
 export type TaskResult = { type: MediaType; name?: string; text?: string; label?: string | null };
-export type Task = { id: string; status: "queued" | "running" | "done" | "cancelled" | "failed"; progress: number | null; ahead?: number; output: MediaType; results?: TaskResult[] | null; message?: string | null; warn?: string | null; demo?: boolean };
-export type TaskInput = { clientTaskId: string; workflowId: string; inputs: Record<string, string>; masks: Record<string, string>; refs: { name: string; asset: string }[]; prompt: string; options: Record<string, string>; trims: Record<string, Record<string, number>>; shots?: { start?: string; end?: string; images: string[]; videos: string[]; audios: string[]; text: string; seconds: number }[] };
+/** ComfyUI 里走到第几个节点；max 是当前节点的步数，没有就是 0 */
+export type Stage = { done: number; total: number; node: string | null; value: number; max: number };
+export type Task = { id: string; status: "queued" | "running" | "done" | "cancelled" | "failed"; progress: number | null; stage?: Stage | null; ahead?: number; output: MediaType; results?: TaskResult[] | null; message?: string | null; warn?: string | null; demo?: boolean };
+export type TaskInput = { clientTaskId: string; workflowId: string; inputs: Record<string, string>; masks: Record<string, string>; refs: { name: string; asset: string; type?: MediaType }[]; prompt: string; options: Record<string, string>; trims: Record<string, Record<string, number>>; shots?: { start?: string; end?: string; images: string[]; videos: string[]; audios: string[]; text: string; seconds: number }[] };
 /** id 有值的是本软件提交的，可以终止 */
 export type QueueItem = { key: string; id: string | null; title: string | null; output: MediaType | null; status: "running" | "queued" };
 export type OutputSettings = { dir: string | null; suggested: string };
