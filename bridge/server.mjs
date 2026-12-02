@@ -5,11 +5,12 @@ import crypto from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PLATFORMS, PlatformError } from "./platforms.mjs";
 import { vault } from "./vault.mjs";
+import { llmRoutes } from "./llm.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" };
 const ASSET = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "video/mp4": ".mp4", "video/webm": ".webm", "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/mp4": ".m4a" };
-const STATUS = { AUTH: 401, NO_TOKEN: 409, NOT_FOUND: 404, BAD_REQUEST: 400, TOO_LARGE: 413 };
+const STATUS = { AUTH: 401, NO_TOKEN: 409, NO_MODEL: 409, LLM: 502, NOT_FOUND: 404, BAD_REQUEST: 400, TOO_LARGE: 413 };
 
 export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions = {}, secrets = vault(dataDir), dist = path.join(here, "../dist"), demoDelay = 900 }) {
   const session = crypto.randomBytes(24).toString("hex");
@@ -74,6 +75,7 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
     return { ...t.pub, status: "done", progress: 100, demo: true };
   };
 
+  const llm = llmRoutes({ dataDir, secrets, json, write });
   async function api(req, res, url) {
     const send = (c, o) => {
       res.writeHead(c, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -229,6 +231,7 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
         return send(200, demo(t));
       }
     }
+    if ((await llm(p, m, req, res, send)) !== false) return;
     throw new PlatformError("NOT_FOUND", "没有这个接口");
   }
 

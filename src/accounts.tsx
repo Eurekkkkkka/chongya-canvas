@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { api, ApiError, type Instance, type Overview, type PlatformId } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { LlmSettings } from "@/llm-settings";
 
 const NAME: Record<PlatformId, string> = { aigate: "智算云扉", xiangong: "仙宫云" };
 const WHERE: Record<PlatformId, string> = { aigate: "云扉控制台 → 开发者中心 → 查看令牌", xiangong: "仙宫云控制台里的 API 访问令牌" };
@@ -18,23 +19,27 @@ const STATE: Record<string, [string, "success" | "warning" | "secondary" | "info
 // 两个平台一直都挂着、叠在同一格里：切换只换显隐，高度不变，数据不重新加载
 const cache: Record<PlatformId, { has: boolean | null; data: Overview | null }> = { aigate: { has: null, data: null }, xiangong: { has: null, data: null } };
 
-export function Accounts({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const [tab, setTab] = useState<PlatformId>("aigate");
+export type AccountTab = PlatformId | "llm";
+export function Accounts({ open, onOpenChange, tab: want }: { open: boolean; onOpenChange: (o: boolean) => void; tab?: AccountTab | null }) {
+  const [tab, setTab] = useState<AccountTab>("aigate");
+  useEffect(() => { if (open && want) setTab(want); }, [open, want]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-xl">
         <DialogHeader>
           <DialogTitle>连接云平台</DialogTitle>
-          <DialogDescription>令牌加密保存在这台电脑上，只发给对应平台。</DialogDescription>
+          <DialogDescription>{tab === "llm" ? "接入语言模型，用来优化提示词和 AI 助手。" : "令牌加密保存在这台电脑上，只发给对应平台。"}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <Tabs value={tab} onValueChange={(v) => setTab(v as PlatformId)}>
+          <Tabs value={tab} onValueChange={(v) => setTab(v as AccountTab)}>
             <TabsList>
               <TabsTab value="aigate">智算云扉</TabsTab>
               <TabsTab value="xiangong">仙宫云</TabsTab>
+              <TabsTab value="llm">语言模型</TabsTab>
             </TabsList>
             <div className="grid min-h-56 pt-3">
               {(["aigate", "xiangong"] as const).map((p) => <TabsPanel key={p} value={p} keepMounted hidden={false} className={cn("[grid-area:1/1]", tab !== p && "invisible")} inert={tab !== p}><Platform id={p} /></TabsPanel>)}
+              <TabsPanel value="llm" keepMounted hidden={false} className={cn("[grid-area:1/1]", tab !== "llm" && "invisible")} inert={tab !== "llm"}><LlmSettings /></TabsPanel>
             </div>
           </Tabs>
         </DialogPanel>

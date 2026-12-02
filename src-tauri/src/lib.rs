@@ -1,4 +1,6 @@
 mod auth;
+mod chats;
+pub mod llm;
 mod director;
 mod refs;
 pub mod engine;
@@ -16,7 +18,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use store::Store;
-use tauri::{http::Response, ipc::{InvokeBody, Request}, Manager, State};
+use tauri::{http::Response, ipc::{Channel, InvokeBody, Request}, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ApiError {
@@ -64,6 +66,8 @@ pub struct App {
     secrets: Box<dyn Secrets>,
     catalog: Vec<Value>,
     engine: engine::Engine,
+    llm: llm::Llm,
+    chats: chats::Chats,
     documents: PathBuf,
     make: fn(Platform, String) -> Res<Client>,
 }
@@ -71,7 +75,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf, secrets: Box<dyn Secrets>) -> Self {
         let catalog = serde_json::from_str(include_str!("../../bridge/data/catalog.json")).expect("catalog");
-        Self { store: Store::new(dir.clone()), engine: engine::Engine::new(dir), documents: PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Documents"), secrets, catalog, make: Client::new }
+        Self { store: Store::new(dir.clone()), llm: llm::Llm::new(&dir), chats: chats::Chats::new(&dir), engine: engine::Engine::new(dir), documents: PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Documents"), secrets, catalog, make: Client::new }
     }
     fn settings(&self) -> Value {
         json!({"dir": self.store.output().map(|p| p.to_string_lossy().into_owned()), "suggested": self.documents.join("冲呀AI画布").join("output").to_string_lossy()})
@@ -166,6 +170,22 @@ impl App {
             ("GET", ["outputs"]) => Ok(self.engine.outputs(&self.store)),
             ("POST", ["outputs", id, "reveal"]) => self.engine.reveal(id).map(|_| ok()),
             ("GET", ["values", id, key]) => self.engine.values(id, key),
+            ("GET", ["llm"]) => self.llm.list(&*self.secrets),
+            ("PUT", ["llm", "models", id]) => self.llm.put(&*self.secrets, id, &body),
+            ("DELETE", ["llm", "models", id]) => self.llm.delete(&*self.secrets, id),
+            ("POST", ["llm", "default"]) => self.llm.set_default(&*self.secrets, body["id"].as_str().unwrap_or("")),
+            ("POST", ["llm", "test"]) => self.llm.test(&*self.secrets, &body).await,
+            ("GET", ["chats"]) => Ok(self.chats.list()),
+            ("GET", ["chats", id]) => self.chats.load(id),
+            ("PUT", ["chats", id]) => self.chats.save(id, &body).map(|_| ok()),
+            ("DELETE", ["chats", id]) => self.chats.delete(id).map(|_| ok()),
+            ("GET", ["skills"]) => Ok(self.chats.skills()),
+            ("POST", ["skills"]) => self.chats.put_skill(&body),
+            ("POST", ["skills", "install"]) => self.chats.install(&body),
+            ("GET", ["skills", id, "files", rest @ ..]) => self.chats.skill_file(id, &rest.join("/")),
+            ("POST", ["skills", "open"]) => output::explore(&self.chats.skills_dir()?, false).map(|_| ok()),
+            ("GET", ["skills", id]) => self.chats.skill(id),
+            ("DELETE", ["skills", id]) => self.chats.delete_skill(id).map(|_| ok()),
             ("GET", ["queue"]) => self.engine.queue().await,
             ("POST", ["tasks"]) => self.engine.submit(&self.store, &body).await,
             ("GET", ["tasks", id]) => self.engine.task(&self.store, id).await,
@@ -175,6 +195,17 @@ impl App {
     }
 }
 
+/// 流式对话：每段字通过 on 推给网页，结束时返回完整结果
+#[tauri::command]
+async fn llm_chat(app: State<'_, App>, rid: String, model: Option<String>, body: Value, on: Channel<Value>) -> Res<Value> {
+    app.llm.chat(&*app.secrets, model.as_deref(), &rid, body, |v| {
+        let _ = on.send(v);
+    }).await
+}
+#[tauri::command]
+fn llm_stop(app: State<'_, App>, rid: String) {
+    app.llm.stop(&rid);
+}
 #[tauri::command]
 async fn api(app: State<'_, App>, method: String, path: String, body: Value) -> Res<Value> {
     app.api(&method, &path, body).await
@@ -264,7 +295,7 @@ pub fn run() {
             app.manage(a);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, put_asset, save_as, save_asset, pick_output, update::update_check, update::update_install])
+        .invoke_handler(tauri::generate_handler![api, llm_chat, llm_stop, put_asset, save_as, save_asset, pick_output, update::update_check, update::update_install])
         .run(tauri::generate_context!())
         .expect("启动失败");
 }

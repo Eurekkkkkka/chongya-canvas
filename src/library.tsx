@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Zh } from "@/components/zh";
 import { Clock, PanelLeftClose, PanelLeftOpen, Plug, Plus, RefreshCw, Search, Star } from "lucide-react";
 import { MediaIcon } from "@/canvas/node-card";
@@ -9,6 +9,8 @@ import { api, type Workflow } from "@/lib/api";
 import { MissingNotice } from "@/missing";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { Resizer, useSize } from "@/lib/resize";
+import { useWheelZoom } from "@/lib/zoom";
 
 // 按漫剧制作顺序归组；没列到的归“更多”
 const STAGES: [string, string[]][] = [
@@ -31,6 +33,9 @@ export function Library({ onAdd, onConnect }: { onAdd: (w: Workflow) => void; on
     try { await api.refreshWorkflows(); await loadWorkflows(); } catch (e) { useStore.setState({ notice: (e as Error).message }); } finally { setBusy(false); }
   };
   const [open, setOpen] = useState(() => read("lib.open", true));
+  const [width, setWidth, resetWidth] = useSize("lib.width", 288, 220, 900);
+  const list = useRef<HTMLDivElement>(null);
+  const zoom = useWheelZoom("lib.zoom", list, "工作流列表", open && live);
   const [tab, setTab] = useState("全部");
   const [q, setQ] = useState("");
   const [fav, setFav] = useState<string[]>(() => read("lib.fav", []));
@@ -61,7 +66,8 @@ export function Library({ onAdd, onConnect }: { onAdd: (w: Workflow) => void; on
 
   if (!open) return <aside className="flex w-12 shrink-0 flex-col items-center border-r py-2"><Button size="icon-sm" variant="ghost" aria-label="展开工作流" title="展开工作流" onClick={toggle}><PanelLeftOpen /></Button></aside>;
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-r">
+    <aside className="relative flex shrink-0 flex-col border-r" style={{ width }}>
+      <Resizer side="right" label="调整工作流栏宽度" value={width} onChange={setWidth} onReset={resetWidth} />
       <div className="space-y-2.5 p-3 pb-2">
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
@@ -83,8 +89,8 @@ export function Library({ onAdd, onConnect }: { onAdd: (w: Workflow) => void; on
             <Button size="sm" onClick={onConnect}>连接云平台</Button>
           </div>
         </div>
-      ) : <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-4 px-3 pt-1 pb-4">
+      ) : <ScrollArea ref={list} className="min-h-0 flex-1">
+        <div className="space-y-4 px-3 pt-1 pb-4" style={{ zoom }}>
           {sections.map((x) => (
             <section key={x.key}>
               <h2 className="flex items-center gap-1.5 px-2 pb-1 font-medium text-muted-foreground text-xs">{x.icon}{x.title}<span className="font-normal opacity-70">{x.items.length}</span></h2>

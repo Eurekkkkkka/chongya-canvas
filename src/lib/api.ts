@@ -1,5 +1,5 @@
 // 前端只和这一层打交道：桌面端走 Tauri 命令，浏览器开发时走本地 Node 服务，两边接口一致。
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { DirectorRule } from "./shots";
 
 export type PlatformId = "aigate" | "xiangong";
@@ -30,6 +30,18 @@ export type OutputItem = { id: string; name: string; type: MediaType; label?: st
 export type Connection = { connected: boolean; lost?: boolean; key?: string; name?: string; workflows?: number; info?: { gpu: string | null; vramGB: number | null; comfy: string | null; image?: string } };
 export type ProjectMeta = { id: string; name: string; updatedAt: number; nodeCount: number; cover: string | null };
 export type ProjectFile = { version: 1; name: string; nodes: unknown[]; edges: unknown[]; viewport: { x: number; y: number; k: number }; cover?: string | null };
+
+export type LlmModel = { id: string; name: string; baseUrl: string; model: string; context: number; hasKey: boolean };
+export type LlmList = { models: LlmModel[]; default: string | null };
+export type LlmForm = { id?: string; name?: string; baseUrl: string; model: string; context?: number; key?: string };
+export type ToolCall = { id: string; name: string; arguments: string };
+export type LlmResult = { content: string; reasoning: string; toolCalls: ToolCall[]; finish: string | null; stopped?: boolean };
+export type LlmDelta = { t: "text" | "think"; v: string } | { t: "tool"; i: number; name: string };
+export type ChatMeta = { id: string; title: string; updatedAt: number; count: number };
+/** builtin 内置（不能卸载），official 是官方原版；files 是可以按需读取的参考文件 */
+export type SkillMeta = { id: string; name: string; description: string; title?: string | null; summary?: string | null; builtin?: boolean; official?: boolean; files?: string[] };
+export type SkillUpload = { path: string; text?: string; data?: string };
+export type Skill = SkillMeta & { content: string };
 
 export class ApiError extends Error {
   constructor(public code: string, message: string) { super(message); }
@@ -140,4 +152,78 @@ export const api = {
   submit: (t: TaskInput) => req<Task>("POST", "/tasks", t),
   task: (id: string) => req<Task>("GET", `/tasks/${enc(id)}`),
   cancel: (id: string) => req<Task>("DELETE", `/tasks/${enc(id)}`),
+  llm: () => req<LlmList>("GET", "/llm"),
+  saveLlm: (id: string, f: LlmForm) => req<LlmList>("PUT", `/llm/models/${enc(id)}`, f),
+  deleteLlm: (id: string) => req<LlmList>("DELETE", `/llm/models/${enc(id)}`),
+  defaultLlm: (id: string) => req<LlmList>("POST", "/llm/default", { id }),
+  testLlm: (f: LlmForm) => req<{ ok: true; ms: number; reply: string; model: string }>("POST", "/llm/test", f),
+  chats: () => req<ChatMeta[]>("GET", "/chats"),
+  chat: (id: string) => req<unknown>("GET", `/chats/${enc(id)}`),
+  saveChat: (id: string, v: unknown) => req("PUT", `/chats/${enc(id)}`, v),
+  deleteChat: (id: string) => req("DELETE", `/chats/${enc(id)}`),
+  skills: () => req<SkillMeta[]>("GET", "/skills"),
+  skill: (id: string) => req<Skill>("GET", `/skills/${enc(id)}`),
+  saveSkill: (s: { id?: string; name: string; description: string; content: string }) => req<{ id: string }>("POST", "/skills", s),
+  deleteSkill: (id: string) => req("DELETE", `/skills/${enc(id)}`),
+  openSkills: () => req("POST", "/skills/open", {}),
+  installSkill: (files: SkillUpload[]) => req<{ installed: string[] }>("POST", "/skills/install", { files }),
+  skillFile: (id: string, path: string) => req<{ path: string; content: string; truncated: boolean }>("GET", `/skills/${enc(id)}/files/${path.split("/").map(enc).join("/")}`),
 };
+
+/** 流式对话：片段交给 onDelta，结束返回完整结果；signal 中止时返回已收到的部分 */
+export async function chatStream(model: string | null, body: Record<string, unknown>, onDelta: (d: LlmDelta) => void, signal?: AbortSignal): Promise<LlmResult> {
+  const rid = Math.random().toString(36).slice(2);
+  if (desktop) {
+    const ch = new Channel<LlmDelta>();
+    let text = "", think = "";
+    ch.onmessage = (d) => { if (d.t === "text") text += d.v; else if (d.t === "think") think += d.v; onDelta(d); };
+    const stop = () => void invoke("llm_stop", { rid });
+    signal?.addEventListener("abort", stop);
+    try {
+      const r = await invoke<LlmResult>("llm_chat", { rid, model, body, on: ch });
+      // 中途停下时后端只回 stopped，用已经收到的部分
+      return r.stopped ? { content: text, reasoning: think, toolCalls: [], finish: null, stopped: true } : r;
+    } catch (e) {
+      const x = e as { code?: string; message?: string };
+      throw new ApiError(x?.code ?? "UNKNOWN", x?.message ?? "请求失败");
+    } finally {
+      signal?.removeEventListener("abort", stop);
+    }
+  }
+  let r: Response;
+  try {
+    r = await fetch("/api/llm/chat", { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json" }, body: JSON.stringify({ rid, model, body }), signal });
+  } catch {
+    if (signal?.aborted) return { content: "", reasoning: "", toolCalls: [], finish: null, stopped: true };
+    throw new ApiError("OFFLINE", "本地服务没有运行");
+  }
+  if (!r.ok || !r.body) {
+    const j = await r.json().catch(() => null);
+    throw new ApiError(j?.code ?? "UNKNOWN", j?.message ?? "请求失败");
+  }
+  const rd = r.body.getReader(), dec = new TextDecoder();
+  let buf = "", text = "", think = "";
+  try {
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        const o = JSON.parse(line);
+        if (o.t === "end") return o.result;
+        if (o.t === "error") throw new ApiError(o.code, o.message);
+        if (o.t === "text") text += o.v;
+        if (o.t === "think") think += o.v;
+        onDelta(o);
+      }
+    }
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    if (!signal?.aborted) throw new ApiError("NETWORK", "连接断了");
+  }
+  return { content: text, reasoning: think, toolCalls: [], finish: null, stopped: true };
+}

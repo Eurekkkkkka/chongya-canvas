@@ -9,6 +9,7 @@ import { Director } from "@/canvas/director";
 import { isShotPort } from "@/lib/shots";
 import { TrimBox } from "@/canvas/trim-box";
 import { cleanText, currentResult, findWorkflow, isBusy, nodeW, optionValue, outputType, ports, PROMPT, refGroups, refInfo, refType, signature, typeName, useStore, type NodeData, type Result } from "@/lib/store";
+import { OptimizeButton } from "@/canvas/optimize";
 import { cn } from "@/lib/utils";
 
 export const MediaIcon = ({ type, className }: { type: MediaType; className?: string }) => {
@@ -167,7 +168,7 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
                 </div>
               )}
             <PromptBox
-              label="提示词" width={nodeW(n)} short={!!textEdge} value={n.prompt} onFocus={s.mark} onChange={(v) => s.patch(n.id, { prompt: v })}
+              label="提示词" node={n.id} width={nodeW(n)} short={!!textEdge} value={n.prompt} onFocus={s.mark} onChange={(v) => s.patch(n.id, { prompt: v })}
               hint={textEdge ? "还想补充的话写这里（可不填）" : w.director ? "整片的画风、人物和氛围（可不填）" : w.promptRequired ? "必填：描述画面、动作和声音，用“图1”“音频1”指代上面的素材" : w.dynamic ? "描述镜头，用上面起的名字指代人物和场景" : w.promptDefault ? `不填就用默认：${w.promptDefault}` : w.inputs.length ? "想怎么改（可不填）" : "描述你想要的画面"}
             />
             </div>
@@ -234,12 +235,13 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
 });
 
 /** 高度只看节点宽度：默认三行，拉得越宽显示越多，放不下的用省略号 */
-function PromptBox({ label, width, short, value, hint, onFocus, onChange }: { label: string; width: number; short: boolean; value: string; hint: string; onFocus: () => void; onChange: (v: string) => void }) {
+function PromptBox({ label, node, width, short, value, hint, onFocus, onChange }: { label: string; node: string; width: number; short: boolean; value: string; hint: string; onFocus: () => void; onChange: (v: string) => void }) {
   const base = short ? 2 : 3, lines = base + Math.max(0, Math.floor((width - 340) / 22));
   return (
-    <div className="relative rounded-lg border border-input bg-background text-sm/5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/24" style={{ minHeight: base * 20 + 18 }}>
+    <div className="group/prompt relative rounded-lg border border-input bg-background text-sm/5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/24" style={{ minHeight: base * 20 + 18 }}>
       {!value && <div aria-hidden className="pointer-events-none overflow-hidden whitespace-pre-line px-3 py-2 text-muted-foreground" style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: lines, paddingBottom: 0, marginBottom: 8 }}>{hint.replace(/\n\s*\n+/g, "\n")}</div>}
-      <textarea data-canvas-no-zoom aria-label={label} aria-description={hint} value={value} onFocus={onFocus} onChange={(e) => onChange(e.target.value)} style={{ maxHeight: value ? lines * 20 + 16 : undefined, minHeight: base * 20 + 16 }} className={cn("block w-full cursor-text resize-none bg-transparent px-3 py-2 outline-none", value ? "field-sizing-content" : "absolute inset-0 h-full overflow-hidden")} />
+      <textarea data-canvas-no-zoom aria-label={label} aria-description={hint} value={value} onFocus={onFocus} onChange={(e) => onChange(e.target.value)} style={{ maxHeight: value ? lines * 20 + 16 : undefined, minHeight: base * 20 + 16 }} className={cn("block w-full cursor-text resize-none bg-transparent py-2 pr-8 pl-3 outline-none", value ? "field-sizing-content" : "absolute inset-0 h-full overflow-hidden")} />
+      <OptimizeButton node={node} />
     </div>
   );
 }
