@@ -2,7 +2,7 @@
 
 先看要写给哪种节点（get_canvas 里的工作流名称）：
 
-1. **多参考生视频丨H3（Ref2VA）**：画布会根据节点上的参考自动生成 `subject_definitions` 和 `retention_analysis`，并把提示词放进 `detailed_description:` 后面。所以填进这个节点的提示词：
+1. **能一个个加参考图、参考视频、参考音频的节点（Ref2VA，比如多参考生视频丨H3、AI漫剧双采）**：画布会根据节点上的参考自动生成 `subject_definitions` 和 `retention_analysis`，并把提示词放进 `detailed_description:` 后面。所以填进这个节点的提示词：
    - 只写镜头描述，从 `[Shot 1]` 的内容写起（开头不要再写 `detailed_description:`），多镜头用 `[Shot 2]`、`[Shot 3]` 分开，每个镜头写清楚时间段；
    - 需要的话在后面接 `overall_soundscape:` 和 `non_diegetic_music:` 两段；
    - 不要写 `subject_definitions`、`summary`、`retention_analysis`；

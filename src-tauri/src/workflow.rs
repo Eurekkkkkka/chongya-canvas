@@ -761,8 +761,6 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
     }
     let same_media = outputs.windows(2).all(|w| media_of_save(s(&c.api[&w[0]]["class_type"])) == media_of_save(s(&c.api[&w[1]]["class_type"])));
     let out = media_of_save(s(&c.api.get(outputs.first()?)?["class_type"]));
-    // 只有课程的“多参考生视频”按动态参考图处理；别的用到参考节点的工作流照常按素材口解析
-    let multi = name.starts_with("多参考生视频") && c.api.values().any(|n| s(&n["class_type"]) == REF_NODE);
     // 素材口
     let mut raw: Vec<(String, &str, &str, String)> = vec![];
     let mut masks: HashMap<String, bool> = HashMap::new(); // 口 → 是否必须涂
@@ -784,6 +782,13 @@ pub fn analyse(name: &str, category: &str, j: &Value, oi: &Value) -> Option<Flow
     let mut count: HashMap<&str, u32> = HashMap::new();
     let total = |t: &str| raw.iter().filter(|r| r.1 == t).count();
     let slots: HashMap<String, (&'static str, usize)> = raw.iter().filter_map(|r| Some((r.0.clone(), refs::slot(&c.api, &r.0)?))).collect();
+    // 按参考一个个加的工作流：用了 H3 参考节点，所有素材都只接到它的参考口上，
+    // 而且至少有一类参考留了两个以上的口（比如图1到图9）。只有一张人物图加一段源视频、
+    // 一首歌这种，是换人、换装、唱歌这类有固定用途的，照旧按素材口；导演台也不算。
+    // 课程的“多参考生视频”照旧认名字
+    let several = slots.values().any(|(pre, _)| slots.values().filter(|x| x.0 == *pre).count() > 1);
+    let refs_only = several && raw.iter().all(|r| slots.contains_key(&r.0)) && !c.api.values().any(|n| s(&n["class_type"]).contains("Director"));
+    let multi = refs::has_node(&c.api) && (name.starts_with("多参考生视频") || refs_only);
     // 同一类参考接了两个以上（比如图1到图9），每个都可以不接
     for (id, (pre, _)) in &slots {
         if slots.values().filter(|x| x.0 == *pre).count() > 1 {
@@ -1346,7 +1351,12 @@ mod tests {
         println!("状态 {} 动态 {} 参数 {}", w.public["status"], w.public["dynamic"], w.public["options"]);
         let r = |n: &str, f: &str, k: &str| (n.to_string(), f.to_string(), k.to_string());
         let refs = [r("小红", "a.png", "image"), r("舞蹈", "d.mp4", "video"), r("", "m.wav", "audio")];
-        let opts = json!({"seconds": "15 秒", "aspect": "9:16"});
+        // 工作流自己的时长是数字控件，固定档位才是“15 秒”；有比例才给比例
+        let has = |k: &str| arr(&w.public["options"]).iter().find(|o| o["key"] == k).cloned();
+        let mut opts = json!({"seconds": if has("seconds").is_some_and(|o| o["kind"] == "number") { "15" } else { "15 秒" }});
+        if has("aspect").is_some() {
+            opts["aspect"] = json!("9:16");
+        }
         let a = w.fill(&Fill { prompt: "小红跟着舞蹈跳，配乐用音频1", files: &HashMap::new(), refs: &refs, options: &opts, shots: &[], trims: &Value::Null, seed: 1 }).unwrap();
         let (k, n) = a.iter().find(|(_, n)| n["class_type"] == json!(REF_NODE)).unwrap();
         println!("{k} {}", serde_json::to_string_pretty(&n["inputs"]).unwrap());
@@ -1356,6 +1366,10 @@ mod tests {
             }
         }
         assert!(n["inputs"]["ref_videos.ref_video_0"].is_array() && n["inputs"]["ref_audios.ref_audio_0"].is_array());
+        // 原来的参考素材口一个不剩，只有画布加的
+        let refs_in: Vec<&String> = n["inputs"].as_object().unwrap().keys().filter(|k| k.contains('.')).collect();
+        assert!(refs_in.iter().all(|k| n["inputs"][k.as_str()].as_array().is_some_and(|l| s(&l[0]).starts_with("canvas_ref"))), "{refs_in:?}");
+        assert!(s(&n["inputs"]["prompt"]).contains("subject_definitions"));
     }
     #[test]
     fn names_are_replaced_longest_first() {
@@ -1426,6 +1440,57 @@ mod tests {
             let x = analyse(&f, "全部工作流", &j, &oi).unwrap();
             let (n, k) = x.prompt.clone().unwrap();
             println!("{} | {}", x.public["help"], s(&x.api[&n]["inputs"][&k]).chars().take(80).collect::<String>());
+        }
+    }
+    /// 按结构认“一个个加参考”：多张参考图的算，一张人物图加一段源视频的不算
+    #[test]
+    fn reference_only_flows_get_dynamic_refs() {
+        let oi = json!({
+            "LoadImage": {"input": {"required": {"image": [["a.png"], {"image_upload": true}]}}},
+            "LoadVideo": {"input": {"required": {"file": [["v.mp4"], {"video_upload": true}]}}},
+            "LoadAudio": {"input": {"required": {"audio": [["m.wav"], {"audio_upload": true}]}}},
+            REF_NODE: {"input": {"required": {"prompt": ["STRING", {"multiline": true}], "length": ["INT", {"min": 1}]}, "optional": {"ref_images.ref_image_0": ["IMAGE"], "ref_images.ref_image_1": ["IMAGE"], "ref_videos.ref_video_0": ["VIDEO"], "ref_audios.ref_audio_0": ["AUDIO"]}}},
+            "SaveVideo": {"input": {"required": {"video": ["LATENT"]}}},
+        });
+        let flow = |loaders: &[(&str, &str)]| {
+            let mut nodes = vec![json!({"id": 9, "type": REF_NODE, "widgets_values": ["示例", 124], "inputs": loaders.iter().enumerate().map(|(i, l)| json!({"name": l.1, "link": i + 1})).collect::<Vec<_>>()}), json!({"id": 10, "type": "SaveVideo", "inputs": [{"name": "video", "link": 99}]})];
+            let mut links = vec![json!([99, 9, 0, 10, 0, "LATENT"])];
+            for (i, (ty, input)) in loaders.iter().enumerate() {
+                nodes.push(json!({"id": i + 1, "type": ty, "widgets_values": ["x"]}));
+                links.push(json!([i + 1, i + 1, 0, 9, i, input]));
+            }
+            json!({"nodes": nodes, "links": links})
+        };
+        let two = flow(&[("LoadImage", "ref_images.ref_image_0"), ("LoadImage", "ref_images.ref_image_1"), ("LoadAudio", "ref_audios.ref_audio_0")]);
+        let w = analyse("AI漫剧双采丨Minimax", "生成视频", &two, &oi).unwrap();
+        assert!(w.public["dynamic"].is_object(), "{}", w.public);
+        assert_ne!(w.public["id"], MULTI_REF_ID); // 自己的编号，不和课程的多参考生视频互相顶掉
+        let swap = flow(&[("LoadImage", "ref_images.ref_image_0"), ("LoadVideo", "ref_videos.ref_video_0")]);
+        let w = analyse("视频换人丨Minimax", "换人", &swap, &oi).unwrap();
+        assert!(w.public["dynamic"].is_null(), "{}", w.public);
+        assert_eq!(arr(&w.public["inputs"]).len(), 2);
+    }
+    /// 哪些工作流会变成“一个个加参考”：CANVAS_LIST=工作流目录（含子目录） CANVAS_OI=object_info
+    #[test]
+    fn list_dynamic() {
+        let (Ok(dir), Ok(o)) = (std::env::var("CANVAS_LIST"), std::env::var("CANVAS_OI")) else { return };
+        let oi: Value = serde_json::from_slice(&std::fs::read(o).unwrap()).unwrap();
+        let mut stack = vec![std::path::PathBuf::from(dir)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "json") {
+                    let Ok(j) = serde_json::from_slice::<Value>(&std::fs::read(&p).unwrap()) else { continue };
+                    let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+                    let Some(w) = analyse(&name, "x", &j, &oi) else { continue };
+                    let h3 = refs::has_node(&w.api);
+                    if h3 || w.public["dynamic"].is_object() {
+                        println!("{} | H3参考节点 {h3} | 动态 {} | 状态 {} | 口 {}", p.display(), w.public["dynamic"].is_object(), w.public["status"], arr(&w.public["inputs"]).iter().map(|i| s(&i["label"]).to_string()).collect::<Vec<_>>().join(","));
+                    }
+                }
+            }
         }
     }
     /// 用真实镜像扫描结果核对：CANVAS_SCAN=扫描目录

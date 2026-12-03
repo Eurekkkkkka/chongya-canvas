@@ -612,13 +612,14 @@ async fn load(c: &Comfy, key: &[u8], image: Option<&str>) -> Res<(Vec<Flow>, Str
     let oi = c.get("/object_info").await?.json()?;
     let l = c.get("/userdata?dir=workflows&recurse=true&split=false&full_info=true").await?.json()?;
     let all: Vec<&str> = l.as_array().into_iter().flatten().filter_map(|f| f["path"].as_str()).filter(|p| p.ends_with(".json")).collect();
-    // 有“按用途分类”就只读它；另外认多参考工作流，放哪都行
+    // 有“按用途分类”就只读它和根目录下直接放的（用户自己加的定制工作流）；
+    // 别的分类文件夹是同一批工作流换个分法，不重复读。多参考工作流放哪都认
     let by_use = all.iter().any(|p| p.starts_with(FOLDER));
     let mut flows: Vec<Flow> = vec![];
     for p in all {
         let stem = p.rsplit('/').next().unwrap_or(p).trim_end_matches(".json");
         let multi = stem.starts_with("多参考生视频");
-        if by_use && !p.starts_with(FOLDER) && !multi {
+        if by_use && !p.starts_with(FOLDER) && !multi && p.contains('/') {
             continue;
         }
         let dir = p.rsplit('/').nth(1).unwrap_or("");
@@ -767,7 +768,7 @@ pub mod tests {
         let (a, log, routes) = comfy(vec![
             ("GET /system_stats", js(json!({"system": {"comfyui_version": "0.42"}, "devices": [{"name": "cuda:0 NVIDIA GeForce RTX 5090 : x", "vram_total": 34359738368u64}]}))),
             ("GET /object_info", js(oi)),
-            ("GET /userdata?", js(json!([{"path": path}, {"path": "别处/乙.json"}]))),
+            ("GET /userdata?", js(json!([{"path": path}, {"path": "别处/乙.json"}, {"path": "丙丨定制.json"}]))),
             seal(),
             ("GET /userdata/", js(wf)),
             ("POST /upload/image", js(json!({"name": "up.png"}))),
@@ -780,7 +781,7 @@ pub mod tests {
         let e = engine(dir.clone());
         assert_eq!(e.submit(&store, &json!({"clientTaskId": "t", "workflowId": "x"})).await.unwrap_err().code, "NOT_CONNECTED");
         let st = e.attach("aigate:1".into(), "测试实例".into(), None, Comfy::tcp(a.clone())).await.unwrap();
-        assert_eq!((st["info"]["gpu"].as_str(), st["workflows"].as_u64()), (Some("RTX 5090"), Some(1)));
+        assert_eq!((st["info"]["gpu"].as_str(), st["workflows"].as_u64()), (Some("RTX 5090"), Some(2))); // 根目录的“丙”也读，“别处/乙”不读
         let w = e.workflows().unwrap()["workflows"][0].clone();
         let asset = store.put_asset("image/png", b"abc").unwrap()["name"].clone();
         let body = json!({"clientTaskId": "t", "workflowId": w["id"], "inputs": {"in_1": asset}});

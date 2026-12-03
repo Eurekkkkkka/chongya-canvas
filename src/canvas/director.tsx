@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Zh } from "@/components/zh";
 import { NodeSelect } from "@/canvas/editors";
 import { assetUrl, type MediaType, type Workflow } from "@/lib/api";
+import { OptimizeButton } from "@/canvas/optimize";
 import { modeOf, SHOT_MAX_CHARS, shotSeconds, shotText, SLOT_NAME, slotsOf, totalSeconds, type Slot } from "@/lib/shots";
 import { currentResult, useStore, type NodeData } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -108,10 +109,13 @@ export function Director({ node: n, w, onOpen, handle, addHandle }: { node: Node
                     {drop(y, `镜头 ${i + 1} 的${y.kind === "end" ? "尾帧" : "首帧"}`, "absolute top-0 right-0 rounded bg-background/85 p-0.5 opacity-0 focus-visible:opacity-100 group-hover/shot:opacity-100")}
                   </div>
                 ))}
-                <textarea
-                  data-canvas-no-zoom aria-label={`镜头 ${i + 1} 内容`} placeholder="谁在哪里、做什么、镜头怎么动" maxLength={SHOT_MAX_CHARS} value={x.text} onFocus={s.mark} onChange={(e) => put(`shot.${x.key}.text`, e.target.value)}
-                  className="field-sizing-content block max-h-40 min-h-18 w-full min-w-0 cursor-text resize-none rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm/5 outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24"
-                />
+                <div className="group/prompt relative min-w-0 flex-1">
+                  <textarea
+                    data-canvas-no-zoom aria-label={`镜头 ${i + 1} 内容`} placeholder="谁在哪里、做什么、镜头怎么动" maxLength={SHOT_MAX_CHARS} value={x.text} onFocus={s.mark} onChange={(e) => put(`shot.${x.key}.text`, e.target.value)}
+                    className="field-sizing-content block max-h-40 min-h-18 w-full min-w-0 cursor-text resize-none rounded-lg border border-input bg-background py-1.5 pr-7 pl-2.5 text-sm/5 outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24"
+                  />
+                  <OptimizeButton node={n.id} shot={x.key} />
+                </div>
               </div>
               {m.end && frames.filter((y) => y.kind === "end").map((y) => <div key={y.port} className="relative -mx-3 flex h-6 items-center px-3 text-muted-foreground text-xs">{handle(y.port, "image")}尾帧{y.src ? `：${y.src.title}` : "接这里"}</div>)}
               <label data-canvas-no-zoom className="grid grid-cols-[2rem_1fr_2.75rem] items-center gap-2 text-xs">
