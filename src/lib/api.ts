@@ -141,6 +141,7 @@ export const api = {
   service: (ids: string[]) => req<{ id: string }>("POST", "/service", { ids }),
   outputs: () => req<OutputItem[]>("GET", "/outputs"),
   reveal: (id: string) => req("POST", `/outputs/${enc(id)}/reveal`, {}),
+  deleteOutputs: (ids: string[]) => req<{ deleted: number; failed: number }>("POST", "/outputs/delete", { ids }),
   values: (id: string, key: string) => req<string[]>("GET", `/values/${enc(id)}/${enc(key)}`),
   projects: () => req<ProjectMeta[]>("GET", "/projects"),
   createProject: (p: ProjectFile) => req<{ id: string }>("POST", "/projects", p),

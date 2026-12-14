@@ -168,6 +168,10 @@ impl App {
                 Ok(json!({"id": self.store.service(&ids)?}))
             }
             ("GET", ["outputs"]) => Ok(self.engine.outputs(&self.store)),
+            ("POST", ["outputs", "delete"]) => {
+                let ids: Vec<&str> = body["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).take(2000).collect();
+                self.engine.delete_outputs(&ids)
+            }
             ("POST", ["outputs", id, "reveal"]) => self.engine.reveal(id).map(|_| ok()),
             ("GET", ["values", id, key]) => self.engine.values(id, key),
             ("GET", ["llm"]) => self.llm.list(&*self.secrets),

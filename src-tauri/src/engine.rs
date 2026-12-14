@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
@@ -230,11 +230,15 @@ impl Engine {
         }
         Ok(r.json()?["name"].as_str().unwrap_or(name).to_string())
     }
-    /// 跑出来的全部图片、视频、音频，新的在前
+    /// 跑出来的全部图片、视频、音频，新的在前。
+    /// 在资产里删过的不列；存过输出文件夹、但那份文件已经被删掉的也不列（文件回来了会重新出现）
     pub fn outputs(&self, store: &Store) -> Value {
         let mut l: Vec<(u64, Value)> = vec![];
         for (id, t) in self.tasks.lock().unwrap().iter() {
             for (i, r) in t.results.iter().flatten().enumerate() {
+                if r["deleted"] == json!(true) || r["file"].as_str().is_some_and(|f| !Path::new(f).exists()) {
+                    continue;
+                }
                 let Some(name) = r["name"].as_str().filter(|n| store.has_asset(n)) else { continue };
                 let at = if t.at > 0 { t.at } else { std::fs::metadata(store.asset_path(name)).and_then(|m| m.modified()).ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()) };
                 l.push((at, json!({"id": format!("{id}-{i}"), "name": name, "type": r["type"], "label": r["label"], "title": t.title, "workflow": t.workflow, "at": at, "file": r["file"]})));
@@ -242,6 +246,28 @@ impl Engine {
         }
         l.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1["id"].as_str().cmp(&b.1["id"].as_str())));
         Value::Array(l.into_iter().map(|x| x.1).collect())
+    }
+    /// 从资产里删掉：输出文件夹里那份移到回收站，列表里不再出现。
+    /// 已经放到画布上的结果还在，项目不受影响。移不进回收站的（比如正被打开）保留原样
+    pub fn delete_outputs(&self, ids: &[&str]) -> Res<Value> {
+        let (mut done, mut failed) = (0, 0);
+        {
+            let mut tasks = self.tasks.lock().unwrap();
+            for id in ids {
+                let Some((task, i)) = id.rsplit_once('-') else { continue };
+                let Some(r) = tasks.get_mut(task).and_then(|t| t.results.as_mut()).and_then(|l| l.get_mut(i.parse::<usize>().ok()?)) else { continue };
+                if let Some(f) = r["file"].as_str().map(PathBuf::from).filter(|f| f.exists()) {
+                    if to_bin(&f).is_err() {
+                        failed += 1;
+                        continue;
+                    }
+                }
+                r["deleted"] = json!(true);
+                done += 1;
+            }
+        }
+        self.save_tasks()?;
+        Ok(json!({"deleted": done, "failed": failed}))
     }
     /// 只能打开自己存过的文件
     pub fn reveal(&self, id: &str) -> Res<()> {
@@ -538,6 +564,15 @@ impl Engine {
         });
     }
 }
+/// 移到回收站；测试里直接删，不往用户的回收站里放东西
+#[cfg(not(test))]
+fn to_bin(f: &Path) -> Result<(), ()> {
+    trash::delete(f).map_err(|_| ())
+}
+#[cfg(test)]
+fn to_bin(f: &Path) -> Result<(), ()> {
+    std::fs::remove_file(f).map_err(|_| ())
+}
 /// ComfyUI 的执行消息记到对应任务上
 fn on_message(live: &mut HashMap<String, Live>, m: &Value) {
     let d = &m["data"];
@@ -727,6 +762,32 @@ pub mod tests {
     }
     fn engine(d: PathBuf) -> Engine {
         Engine { key: auth::tests::test_key(), ..Engine::new(d) }
+    }
+    /// 输出文件夹里删掉的不再列；在资产里删的移进回收站
+    #[test]
+    fn outputs_follow_folder_and_delete() {
+        let dir = std::env::temp_dir().join(format!("cc-out-{}", uuid::Uuid::new_v4()));
+        let store = Store::new(dir.clone());
+        let e = engine(dir.clone());
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let mut results = vec![];
+        for i in 0..3u8 {
+            let a = store.put_asset("image/png", &[i, 1, 2]).unwrap()["name"].as_str().unwrap().to_string();
+            let f = out.join(format!("结果{i}.png"));
+            std::fs::write(&f, b"x").unwrap();
+            results.push(json!({"type": "image", "name": a, "file": f.to_string_lossy()}));
+        }
+        e.tasks.lock().unwrap().insert("t".into(), Rec { prompt_id: "p".into(), session: "s".into(), workflow: "w".into(), output: "image".into(), results: Some(results), cancelled: false, failed: None, title: None, at: 1, warn: None });
+        let ids = |e: &Engine| e.outputs(&store).as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(&e), ["t-0", "t-1", "t-2"]);
+        std::fs::remove_file(out.join("结果1.png")).unwrap(); // 用户在文件夹里删了
+        assert_eq!(ids(&e), ["t-0", "t-2"]);
+        assert_eq!(e.delete_outputs(&["t-2", "不存在-9"]).unwrap()["deleted"], 1);
+        assert_eq!(ids(&e), ["t-0"]);
+        assert!(!out.join("结果2.png").exists()); // 进了回收站
+        assert_eq!(ids(&engine(dir.clone())), ["t-0"]); // 重开还记得
+        let _ = std::fs::remove_dir_all(dir);
     }
     const SEAL: &str = "POST /canvas-auth";
     fn seal() -> (&'static str, Vec<u8>) {

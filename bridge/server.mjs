@@ -20,6 +20,7 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
   const sample = crypto.createHash("sha256").update(png).digest("hex").slice(0, 32) + ".png";
   const demoPro = { id: "demo-pro", name: "数字人口播丨Minimax", category: "数字人", inputs: [], output: "video", hasPrompt: false, status: "pro", pro: { heading: "数字人口播专业版——获取方式", items: [{ kind: "demo", type: "image", caption: "1：点击观看效果" }, { kind: "contact", type: "image", caption: "2：联系作者定制" }, { kind: "preview", type: "image", caption: "3：试用后领取整套专业版资料" }] } };
+  const gone = new Set(); // 开发用：资产里删掉的
   let last = null; // 开发用：最近一次提交，测试核对用
   let output = null;
   let live = null; // 开发用：假装连着某台实例
@@ -136,7 +137,8 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
     }
     if (p[0] === "open-console") return send(200, { ok: true });
     if (p[0] === "service") return send(200, { id: (await json(req)).ids[2] });
-    if (p[0] === "outputs") return send(200, m === "POST" ? { ok: true } : [...tasks].filter(([, t]) => demo(t).results).map(([id, t]) => ({ id: id + "-0", name: sample, type: t.pub.output, title: catalog.find((w) => w.id === t.pub.workflowId)?.name, workflow: t.pub.workflowId, at: Math.floor(t.createdAt / 1000), file: "x" })).reverse());
+    if (p[0] === "outputs" && p[1] === "delete") { const ids = (await json(req)).ids ?? []; ids.forEach((x) => gone.add(x)); return send(200, { deleted: ids.length, failed: 0 }); }
+    if (p[0] === "outputs") return send(200, m === "POST" ? { ok: true } : [...tasks].filter(([id, t]) => demo(t).results && !gone.has(id + "-0")).map(([id, t]) => ({ id: id + "-0", name: sample, type: t.pub.output, title: catalog.find((w) => w.id === t.pub.workflowId)?.name, workflow: t.pub.workflowId, at: Math.floor(t.createdAt / 1000), file: "x" })).reverse());
     if (p[0] === "values") return send(200, ["站姿", "坐姿"].flatMap((g) => Array.from({ length: 6 }, (_, i) => ["正面", "侧面"].map((v) => `[标准全身] ${g} / P0${10 + i} ${g}动作${i + 1} / ${v}`)).flat()));
     if (p[0] === "pro") return send(200, { name: p[2] === "2" ? null : sample });
     if (p[0] === "connection") {
