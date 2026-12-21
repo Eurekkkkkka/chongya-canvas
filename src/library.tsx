@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { api, type Workflow } from "@/lib/api";
 import { MissingNotice } from "@/missing";
-import { useStore } from "@/lib/store";
+import { useStore, useStatic } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Resizer, useSize } from "@/lib/resize";
 import { useWheelZoom } from "@/lib/zoom";
@@ -26,7 +26,7 @@ const read = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.
 const write = (k: string, v: unknown) => localStorage.setItem(k, JSON.stringify(v));
 
 export function Library({ onAdd, onConnect }: { onAdd: (w: Workflow) => void; onConnect: () => void }) {
-  const { workflows, workflowError, loadWorkflows, live, connection } = useStore();
+  const { workflows, workflowError, loadWorkflows, live, connection } = useStatic();
   const [busy, setBusy] = useState(false);
   const refresh = async () => {
     setBusy(true);

@@ -678,10 +678,25 @@ fn reject(v: &Value) -> String {
                     return format!("实例里缺模型 {m}，先同步云扉公模库");
                 }
             }
-            return format!("工作流被拒绝：{} {}", n["class_type"].as_str().unwrap_or(""), e["details"].as_str().filter(|d| !d.is_empty()).or(e["message"].as_str()).unwrap_or(""));
+            return why(n["class_type"].as_str().unwrap_or(""), e);
         }
     }
     format!("工作流被拒绝：{}", v["error"]["message"].as_str().unwrap_or("未知原因"))
+}
+/// ComfyUI 的单条校验错误翻成人话。超出范围这类的原因在 message 里，details 往往只有输入名
+fn why(class: &str, e: &Value) -> String {
+    let (ty, msg, det) = (e["type"].as_str().unwrap_or(""), e["message"].as_str().unwrap_or("").trim(), e["details"].as_str().unwrap_or("").trim());
+    let input = det.split(',').next().unwrap_or("").trim();
+    let nums: Vec<&str> = msg.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter(|x| !x.is_empty() && x.parse::<f64>().is_ok()).collect();
+    match (ty, nums.as_slice()) {
+        ("value_bigger_than_max", [v, m, ..]) => format!("工作流被拒绝：{class} 的 {input} 是 {v}，这台实例最大只能 {m}，把尺寸或数值调小一点"),
+        ("value_smaller_than_min", [v, m, ..]) => format!("工作流被拒绝：{class} 的 {input} 是 {v}，这台实例最小要 {m}，把尺寸或数值调大一点"),
+        ("required_input_missing", _) => format!("工作流被拒绝：{class} 缺少输入 {input}，这条工作流在这台实例上可能和画布认的版本不一样，重新读取工作流再试"),
+        _ => {
+            let extra = [det, msg].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("：");
+            format!("工作流被拒绝：{class} {extra}")
+        }
+    }
 }
 /// 从报错里找模型文件名
 fn model_name(t: &str) -> Option<&str> {
@@ -762,6 +777,14 @@ pub mod tests {
     }
     fn engine(d: PathBuf) -> Engine {
         Engine { key: auth::tests::test_key(), ..Engine::new(d) }
+    }
+    /// 被拒绝的原因说清楚：超出范围的看 message，不只是输入名
+    #[test]
+    fn rejections_are_readable() {
+        let r = |e: Value| reject(&json!({"node_errors": {"85": {"class_type": "EmptyFlux2LatentImage", "errors": [e]}}}));
+        assert_eq!(r(json!({"type": "value_bigger_than_max", "message": "Value 1920 bigger than max of 1536", "details": "width"})), "工作流被拒绝：EmptyFlux2LatentImage 的 width 是 1920，这台实例最大只能 1536，把尺寸或数值调小一点");
+        assert!(r(json!({"type": "required_input_missing", "message": "Required input is missing", "details": "width"})).contains("缺少输入 width"));
+        assert_eq!(r(json!({"type": "odd", "message": "坏了", "details": "width"})), "工作流被拒绝：EmptyFlux2LatentImage width：坏了");
     }
     /// 输出文件夹里删掉的不再列；在资产里删的移进回收站
     #[test]

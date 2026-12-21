@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { nanoid } from "nanoid";
 import { api, ApiError, assetUrl, saveAsset, type OutputItem, type Connection, type MediaType, type ProItem, type ProjectFile, type Stage, type TaskInput, type Workflow } from "./api";
 import { affected, order } from "./plan";
@@ -674,6 +675,9 @@ export const useStore = create<State>((set, get) => ({
     set({ ...blank, projectId: null, projectName: "" });
   },
 }));
+
+/** 整个 store，但不含画布位置：拖动、缩放画布时用它的组件不重画（节点多时拖画布才不卡） */
+export const useStatic = (): Omit<State, "viewport"> => useStore(useShallow(({ viewport: _, ...rest }) => rest));
 
 useStore.subscribe((s, p) => {
   if (!s.projectId || s.projectId !== p.projectId || (s.nodes === p.nodes && s.edges === p.edges && s.viewport === p.viewport && s.projectName === p.projectName)) return;

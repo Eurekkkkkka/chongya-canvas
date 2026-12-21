@@ -4,12 +4,12 @@ import { Expand, RefreshCw } from "lucide-react";
 import { MediaIcon } from "@/canvas/node-card";
 import { Button } from "@/components/ui/button";
 import { assetUrl } from "@/lib/api";
-import { nodeW, useStore, type NodeData } from "@/lib/store";
+import { nodeW, useStore, type NodeData, useStatic } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 /** 专业版介绍卡：效果视频、联系作者、界面截图。内容都来自镜像，不能运行 */
 export const ProCard = memo(function ProCard({ node: n, onDrag, onResize }: { node: NodeData; onDrag: (e: React.PointerEvent, id: string) => void; onResize: (e: React.PointerEvent, id: string) => void }) {
-  const s = useStore();
+  const s = useStatic();
   const selected = s.selected.includes(n.id);
   const items = n.pro?.items ?? [];
   const narrow = nodeW(n) < 560;

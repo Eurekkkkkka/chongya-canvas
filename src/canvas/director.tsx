@@ -7,7 +7,7 @@ import { NodeSelect } from "@/canvas/editors";
 import { assetUrl, type MediaType, type Workflow } from "@/lib/api";
 import { OptimizeButton } from "@/canvas/optimize";
 import { modeOf, SHOT_MAX_CHARS, shotSeconds, shotText, SLOT_NAME, slotsOf, totalSeconds, type Slot } from "@/lib/shots";
-import { currentResult, useStore, type NodeData } from "@/lib/store";
+import { currentResult, useStore, type NodeData, useStatic } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 const ICON = { image: ImageIcon, video: Film, audio: AudioLines, text: ImageIcon } as const;
@@ -22,7 +22,7 @@ function Pic({ url, type, big, title }: { url: string | null; type: MediaType; b
 }
 
 export function Director({ node: n, w, onOpen, handle, addHandle }: { node: NodeData; w: Workflow; onOpen: (o: boolean) => void; handle: (port: string, type: MediaType) => React.ReactNode; addHandle: React.ReactNode }) {
-  const s = useStore();
+  const s = useStatic();
   const [hot, setHot] = useState<string | null>(null);
   const d = w.director!, m = modeOf(n, d);
   const total = totalSeconds(n, d), over = total > d.maxTotal;

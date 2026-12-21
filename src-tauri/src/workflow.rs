@@ -415,7 +415,7 @@ enum Kind {
     Number { min: f64, max: f64, int: bool },
     Background, // 背景描述；没填用主提示词
     Boxes,
-    Size { w: Value, h: Value, step: f64 }, // 宽高的来源：连线，或节点上直接写的数
+    Size { w: Value, h: Value, step: f64, lo: f64, hi: f64 }, // 宽高的来源：连线，或节点上直接写的数；lo、hi 是实例上节点允许的范围
     Place { side: f64 },
 }
 const ALL: &str = "全部";
@@ -437,19 +437,51 @@ fn dimension(api: &Map<String, Value>, v: &Value) -> Option<(f64, Option<f64>)> 
     let [x] = l.as_slice() else { return None };
     Some((x.as_f64().or_else(|| s(x).trim().parse().ok())?, None))
 }
+/// 宽高最后接到的节点在这台实例上允许的范围和倍数（比如 EmptyFlux2LatentImage 要 16 的倍数）。
+/// src 是宽或高的来源：连线，或 at 节点上直接写的数
+fn limits(api: &Map<String, Value>, oi: &Value, at: &str, src: &Value) -> (f64, f64, f64) {
+    let (mut lo, mut hi, mut step) = (256.0_f64, 4096.0_f64, 1.0_f64);
+    for (k, n) in api {
+        for (name, v) in n["inputs"].as_object().into_iter().flatten() {
+            let hit = if link_of(src).is_some() { v == src } else { k == at && (name == "width" || name == "height") };
+            if !hit {
+                continue;
+            }
+            let spec = &oi[s(&n["class_type"])]["input"];
+            let o = &spec["required"].get(name).or_else(|| spec["optional"].get(name)).unwrap_or(&Value::Null)[1];
+            if let Some(x) = o["min"].as_f64() {
+                lo = lo.max(x);
+            }
+            if let Some(x) = o["max"].as_f64() {
+                hi = hi.min(x);
+            }
+            if let Some(x) = o["step"].as_f64().filter(|x| *x >= 1.0) {
+                step = step.max(x);
+            }
+        }
+    }
+    (lo, hi.max(lo), step)
+}
+/// 按倍数取整，再收进范围；收进去后仍是倍数
+fn fit(x: f64, step: f64, lo: f64, hi: f64) -> i64 {
+    // 范围的两头也取成倍数：上限往下、下限往上
+    let (top, bottom) = ((hi / step).floor() * step, (lo / step).ceil() * step);
+    ((x / step).round() * step).min(top).max(bottom) as i64
+}
 /// 文生图的画幅。认不出宽高来源就不给
-fn size_control(api: &Map<String, Value>, id: &str, knobs: &mut Vec<Knob>, opts: &mut Vec<Value>) -> bool {
+fn size_control(api: &Map<String, Value>, oi: &Value, id: &str, knobs: &mut Vec<Knob>, opts: &mut Vec<Value>) -> bool {
     let n = &api[id];
     let (w, h) = (n["inputs"]["width"].clone(), n["inputs"]["height"].clone());
     let (Some((a, m)), Some((b, _))) = (dimension(api, &w), dimension(api, &h)) else { return false };
     let class = s(&n["class_type"]);
     let flux = api.values().any(|n| s(&n["class_type"]).contains("Flux2"));
-    let step = m.unwrap_or(if flux || class.contains("Ideogram") { 16.0 } else { 8.0 }).max(8.0);
-    let r = |x: f64| ((x / step).round() * step).clamp(256.0, 4096.0) as i64;
+    let (lo, hi, need) = limits(api, oi, id, &w);
+    let step = m.unwrap_or(if flux || class.contains("Ideogram") { 16.0 } else { 8.0 }).max(8.0).max(need);
+    let r = |x: f64| fit(x, step, lo, hi);
     // 后面还有放大的，成图比这里选的大
     let up = api.values().any(|n| ["SeedVR2VideoUpscaler", "UltimateSDUpscale"].contains(&s(&n["class_type"])));
-    opts.push(json!({"key": "size", "label": "尺寸", "kind": "size", "step": step, "min": 256, "max": 4096, "values": [format!("{}x{}", r(a), r(b))], "note": if up { json!("出图后还会自动放大，成图比这个尺寸大") } else { Value::Null }}));
-    knobs.push(Knob { key: "size".into(), node: id.into(), input: "width".into(), kind: Kind::Size { w, h, step } });
+    opts.push(json!({"key": "size", "label": "尺寸", "kind": "size", "step": step, "min": lo, "max": hi, "values": [format!("{}x{}", r(a), r(b))], "note": if up { json!("出图后还会自动放大，成图比这个尺寸大") } else { Value::Null }}));
+    knobs.push(Knob { key: "size".into(), node: id.into(), input: "width".into(), kind: Kind::Size { w, h, step, lo, hi } });
     true
 }
 /// 需要专门控件的节点。认不全就返回 false，仍算“适配中”
@@ -488,7 +520,7 @@ fn controls(api: &mut Map<String, Value>, oi: &Value, knobs: &mut Vec<Knob>, opt
             };
             let Some(b) = up("background") else { return false };
             let Some(bk) = value(&b) else { return false };
-            if !size_control(api, &id, knobs, opts) {
+            if !size_control(api, oi, &id, knobs, opts) {
                 return false;
             }
             opts.push(json!({"key": "background", "label": "背景（可不填）", "kind": "text", "values": [""]}));
@@ -564,9 +596,11 @@ fn controls(api: &mut Map<String, Value>, oi: &Value, knobs: &mut Vec<Knob>, opt
         })
     };
     if let (Some((wi, _, wv)), Some((hi, _, hv)), false) = (titled("宽度"), titled("高度"), knobs.iter().any(|k| k.key == "size")) {
-        let r = |x: f64| ((x / 32.0).floor() * 32.0) as i64; // 工作流自己按 32 向下取整
-        opts.push(json!({"key": "size", "label": "尺寸", "kind": "size", "step": 32, "min": 256, "max": 2048, "values": [format!("{}x{}", r(wv), r(hv))], "note": "尺寸越大越慢、越占显存"}));
-        knobs.push(Knob { key: "size".into(), node: wi.clone(), input: "width".into(), kind: Kind::Size { w: json!([wi, 0]), h: json!([hi, 0]), step: 32.0 } });
+        let (lo, top, need) = limits(api, oi, &wi, &json!([wi, 0]));
+        let (step, top) = (32.0_f64.max(need), top.min(2048.0).max(lo));
+        let r = |x: f64| ((x / step).floor() * step) as i64; // 工作流自己按 32 向下取整
+        opts.push(json!({"key": "size", "label": "尺寸", "kind": "size", "step": step, "min": lo, "max": top, "values": [format!("{}x{}", r(wv), r(hv))], "note": "尺寸越大越慢、越占显存"}));
+        knobs.push(Knob { key: "size".into(), node: wi.clone(), input: "width".into(), kind: Kind::Size { w: json!([wi, 0]), h: json!([hi, 0]), step, lo, hi: top } });
     }
     for (word, key, min, max, note) in [("最大边长", "edge", 256.0_f64, 2048.0_f64, "长边的像素，另一边按素材比例缩放；越大越慢、越占显存"), ("放大倍率", "scale", 1.0, 4.0, "二采时放大的倍数")] {
         if let Some((id, k, d)) = titled(word) {
@@ -599,14 +633,14 @@ fn controls(api: &mut Map<String, Value>, oi: &Value, knobs: &mut Vec<Knob>, opt
         let mut l: Vec<&String> = api.iter().filter(|(_, n)| !n["inputs"]["width"].is_null() && !n["inputs"]["height"].is_null()).map(|x| x.0).collect();
         l.sort_by_key(|k| !s(&api[*k]["class_type"]).starts_with("Empty"));
         let l: Vec<String> = l.into_iter().cloned().collect();
-        let _ = l.iter().any(|k| size_control(api, k, knobs, opts));
+        let _ = l.iter().any(|k| size_control(api, oi, k, knobs, opts));
     }
     // 图生图用一张空白图定成图尺寸（例如“尺寸设置”接 GetImageSize）
     if image && !knobs.iter().any(|k| k.key == "size") {
         let user = |id: &str| api.values().filter(|n| n["inputs"].as_object().into_iter().flatten().any(|(_, v)| link_of(v).is_some_and(|l| l.0 == id))).map(|n| s(&n["class_type"]).to_string()).collect::<Vec<_>>();
         let mut l: Vec<String> = api.iter().filter(|(k, n)| s(&n["class_type"]) == "EmptyImage" && n["inputs"]["width"].is_number() && n["inputs"]["height"].is_number() && { let u = user(k); !u.is_empty() && u.iter().all(|c| c == "GetImageSize") }).map(|x| x.0.clone()).collect();
         l.sort();
-        let _ = l.iter().any(|k| size_control(api, k, knobs, opts));
+        let _ = l.iter().any(|k| size_control(api, oi, k, knobs, opts));
     }
     true
 }
@@ -986,10 +1020,10 @@ impl Flow {
                 let t = s(v).trim();
                 api[&k.node]["inputs"][&k.input] = json!(if t.is_empty() { prompt } else { t });
             }
-            Kind::Size { w, h, step } => {
+            Kind::Size { w, h, step, lo, hi } => {
                 // 没选过或旧格式就用工作流自己的
                 let Some((a, b)) = s(v).split_once('x').and_then(|(a, b)| Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))) else { return Ok(()) };
-                let r = |x: f64| json!(((x / step).round() * step).clamp(256.0, 4096.0) as i64);
+                let r = |x: f64| json!(fit(x, *step, *lo, *hi));
                 for (src, name, x) in [(w, "width", r(a)), (h, "height", r(b))] {
                     if link_of(src).is_none() {
                         api[&k.node]["inputs"][name] = x;
@@ -1469,6 +1503,45 @@ mod tests {
         let w = analyse("视频换人丨Minimax", "换人", &swap, &oi).unwrap();
         assert!(w.public["dynamic"].is_null(), "{}", w.public);
         assert_eq!(arr(&w.public["inputs"]).len(), 2);
+    }
+    /// 尺寸按实例上节点的限制取：Flux2 要 16 的倍数，最大值小的实例不超
+    #[test]
+    fn size_respects_node_limits() {
+        let oi = json!({
+            "EmptyFlux2LatentImage": {"input": {"required": {"width": ["INT", {"min": 16, "max": 1536, "step": 16}], "height": ["INT", {"min": 16, "max": 1536, "step": 16}], "batch_size": ["INT", {}]}}},
+            "Dec": {"input": {"required": {"latent": ["LATENT"]}}},
+            "SaveImage": {"input": {"required": {"images": ["IMAGE"]}}},
+        });
+        let j = json!({"nodes": [
+            {"id": 1, "type": "EmptyFlux2LatentImage", "widgets_values": [1024, 1024, 1]},
+            {"id": 2, "type": "Dec", "inputs": [{"name": "latent", "link": 1}]},
+            {"id": 3, "type": "SaveImage", "inputs": [{"name": "images", "link": 2}]}],
+          "links": [[1, 1, 0, 2, 0, "LATENT"], [2, 2, 0, 3, 0, "IMAGE"]]});
+        let w = analyse("文生图丨测试", "生成图片", &j, &oi).unwrap();
+        let o = arr(&w.public["options"]).iter().find(|o| o["key"] == "size").cloned().unwrap();
+        assert_eq!((o["max"].as_f64(), o["step"].as_f64()), (Some(1536.0), Some(16.0)), "{o}");
+        let a = w.fill(&Fill { prompt: "x", files: &HashMap::new(), refs: &[], options: &json!({"size": "1060x1920"}), shots: &[], trims: &Value::Null, seed: 1 }).unwrap();
+        assert_eq!(a["1"]["inputs"]["width"], 1056); // 16 的倍数
+        assert_eq!(a["1"]["inputs"]["height"], 1536); // 不超过实例的最大值
+        assert_eq!(fit(1000.0, 16.0, 256.0, 1000.0), 992); // 收进范围后还是倍数
+    }
+    /// 填一条真实工作流看发给 ComfyUI 的内容：CANVAS_FILL=工作流 CANVAS_OI=object_info CANVAS_OPTS=参数 JSON CANVAS_SHOW=要看的节点类型
+    #[test]
+    fn fill_one() {
+        let (Ok(f), Ok(o)) = (std::env::var("CANVAS_FILL"), std::env::var("CANVAS_OI")) else { return };
+        let j: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        let oi: Value = serde_json::from_slice(&std::fs::read(o).unwrap()).unwrap();
+        let name = std::path::Path::new(&f).file_stem().unwrap().to_string_lossy().into_owned();
+        let w = analyse(&name, "x", &j, &oi).unwrap();
+        println!("状态 {} {} | 参数 {}", w.public["status"], w.public["reason"], w.public["options"]);
+        let opts: Value = std::env::var("CANVAS_OPTS").ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}));
+        let a = w.fill(&Fill { prompt: "测试", files: &HashMap::new(), refs: &[], options: &opts, shots: &[], trims: &Value::Null, seed: 1 }).unwrap();
+        let show = std::env::var("CANVAS_SHOW").unwrap_or_default();
+        for (k, n) in &a {
+            if show.split(',').any(|c| !c.is_empty() && s(&n["class_type"]).contains(c)) {
+                println!("{k} {} {}", s(&n["class_type"]), n["inputs"]);
+            }
+        }
     }
     /// 哪些工作流会变成“一个个加参考”：CANVAS_LIST=工作流目录（含子目录） CANVAS_OI=object_info
     #[test]

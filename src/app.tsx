@@ -21,7 +21,7 @@ import { OutputButtons, OutputDialog } from "@/output";
 import { UpdateButton } from "@/update";
 import { WindowButtons } from "@/window-buttons";
 import { OptimizeDialog } from "@/canvas/optimize";
-import { isBusy, nodeW, projectFile, saveResult, useStore } from "@/lib/store";
+import { isBusy, nodeW, projectFile, saveResult, useStore, useStatic } from "@/lib/store";
 
 type Theme = "system" | "light" | "dark";
 const NEXT: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
@@ -41,7 +41,7 @@ function useTheme() {
 }
 
 export function App() {
-  const s = useStore();
+  const s = useStatic();
   const [accounts, setAccounts] = useState(false);
   const [accountTab, setAccountTab] = useState<AccountTab | null>(null);
   useEffect(() => {

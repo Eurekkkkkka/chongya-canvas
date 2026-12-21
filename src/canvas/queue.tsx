@@ -4,7 +4,7 @@ import { MediaIcon } from "./node-card";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { api, type MediaType, type QueueItem } from "@/lib/api";
-import { findWorkflow, isBusy, outputType, useStore } from "@/lib/store";
+import { findWorkflow, isBusy, outputType, useStore, useStatic } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 type Row = { key: string; title: string; sub: string; type: MediaType; state: "running" | "queued" | "waiting"; node?: string; stop?: () => Promise<unknown> };
@@ -12,7 +12,7 @@ const fail = (e: unknown) => useStore.setState({ notice: (e as Error).message })
 
 /** 实例上的队列 + 刚点还没进队列的 + 批量里等上一步的 */
 export function useQueue() {
-  const s = useStore();
+  const s = useStatic();
   const [list, setList] = useState<QueueItem[]>([]);
   const [open, setOpen] = useState(false);
   const busy = s.nodes.filter(isBusy), active = busy.length > 0 || list.length > 0;

@@ -8,7 +8,7 @@ import { assetUrl, type MediaType, type WorkflowOption } from "@/lib/api";
 import { Director } from "@/canvas/director";
 import { isShotPort } from "@/lib/shots";
 import { TrimBox } from "@/canvas/trim-box";
-import { cleanText, currentResult, findWorkflow, isBusy, nodeW, optionValue, outputType, ports, PROMPT, refGroups, refInfo, refType, signature, typeName, useStore, type NodeData, type Result } from "@/lib/store";
+import { cleanText, currentResult, findWorkflow, isBusy, nodeW, optionValue, outputType, ports, PROMPT, refGroups, refInfo, refType, signature, typeName, useStore, type NodeData, type Result, useStatic } from "@/lib/store";
 import { OptimizeButton } from "@/canvas/optimize";
 import { cn } from "@/lib/utils";
 
@@ -30,7 +30,7 @@ function Handle({ node, port, side, type, onStart }: { node: string; port: strin
 }
 
 export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onConnectStart }: { node: NodeData; onDrag: (e: React.PointerEvent, id: string) => void; onResize: (e: React.PointerEvent, id: string) => void; onConnectStart: (e: React.PointerEvent, id: string) => void }) {
-  const s = useStore();
+  const s = useStatic();
   const [more, setMore] = useState(false);
   const w = findWorkflow(n, s.workflows);
   const out = outputType(n, w);
