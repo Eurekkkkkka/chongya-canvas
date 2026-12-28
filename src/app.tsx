@@ -104,7 +104,7 @@ export function App() {
         <OutputButtons />
         {s.projectId && <Button size="icon-sm" variant="ghost" aria-label="导出项目" title="导出项目" onClick={() => exportProject(projectFile()).then((ok) => ok && s.set({ notice: "已导出" }), (e) => s.set({ notice: (e as Error).message }))}><Download /></Button>}
         <Button size="icon-sm" variant="ghost" aria-label={LABEL[theme]} title={LABEL[theme]} onClick={cycle}><ThemeIcon /></Button>
-        <Button size="sm" variant="outline" onClick={() => setAccounts(true)}>{s.connection.connected ? <><span className="size-2 rounded-full bg-success" />{s.connection.name}{s.connection.info?.gpu && <span className="text-muted-foreground">{s.connection.info.gpu}</span>}</> : <><Cloud />连接云平台</>}</Button>
+        <Button size="sm" variant="outline" onClick={() => setAccounts(true)}>{s.connection.connected ? <><span className="size-2 rounded-full bg-success" />{s.connection.name}{s.connection.info?.gpu && <span className="text-muted-foreground">{s.connection.info.gpu}</span>}</> : <><Cloud />连接实例</>}</Button>
         {desktop ? <WindowButtons /> : <span className="w-3" />}
       </header>
       {s.projectId ? (
@@ -117,7 +117,7 @@ export function App() {
               <div className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center">
                 <div className="max-w-sm space-y-1.5">
                   <Zh className="font-medium">{s.live ? "从左边点一条工作流开始" : "先连接实例"}</Zh>
-                  <Zh className="text-muted-foreground text-sm">{s.live ? "双击空白处也能搜索添加；图片、视频、音频可以直接拖进来。从节点右侧圆点拖到空白处，会列出能接上的下一步。" : "点右上角“连接云平台”，选一台点“使用这台”。素材和文字现在就可以先放进来。"}</Zh>
+                  <Zh className="text-muted-foreground text-sm">{s.live ? "双击空白处也能搜索添加；图片、视频、音频可以直接拖进来。从节点右侧圆点拖到空白处，会列出能接上的下一步。" : "点右上角“连接实例”，选麒扉（本机）或云平台实例点“使用这台”。素材和文字现在就可以先放进来。"}</Zh>
                 </div>
               </div>
             )}

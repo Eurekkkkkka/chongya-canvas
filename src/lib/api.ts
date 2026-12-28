@@ -3,6 +3,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { DirectorRule } from "./shots";
 
 export type PlatformId = "aigate" | "xiangong";
+export type LocalInstance = { id: string; name: string; port: number; url: string; gpu: string | null; vramGB: number | null; comfy: string | null; source: "state" | "probe" | "manual" };
 export type MediaType = "image" | "video" | "audio" | "text";
 export type Instance = { id: string; name: string; state: string; gpu: string | null; region: string | null; imageId: string | null; pricePerHour: number | null; ssh?: { host: string; port: number | null; user: string; hasPassword: boolean } | null };
 export type Overview = { balance: { amount: number | null; unit: string }; instances: Instance[]; canIdleStop: boolean };
@@ -27,7 +28,7 @@ export type TaskInput = { clientTaskId: string; workflowId: string; inputs: Reco
 export type QueueItem = { key: string; id: string | null; title: string | null; output: MediaType | null; status: "running" | "queued" };
 export type OutputSettings = { dir: string | null; suggested: string };
 export type OutputItem = { id: string; name: string; type: MediaType; label?: string | null; title?: string | null; workflow: string; at: number; file?: string | null };
-export type Connection = { connected: boolean; lost?: boolean; key?: string; name?: string; workflows?: number; info?: { gpu: string | null; vramGB: number | null; comfy: string | null; image?: string } };
+export type Connection = { connected: boolean; lost?: boolean; local?: boolean; key?: string; name?: string; workflows?: number; info?: { gpu: string | null; vramGB: number | null; comfy: string | null; image?: string } };
 export type ProjectMeta = { id: string; name: string; updatedAt: number; nodeCount: number; cover: string | null };
 export type ProjectFile = { version: 1; name: string; nodes: unknown[]; edges: unknown[]; viewport: { x: number; y: number; k: number }; cover?: string | null };
 
@@ -128,6 +129,8 @@ export const api = {
   idleStop: (p: PlatformId, id: string) => req("POST", `/accounts/${p}/instances/${enc(id)}/idle-stop`, {}),
   connection: () => req<Connection>("GET", "/connection"),
   connect: (p: PlatformId, id: string) => req<Connection>("POST", `/accounts/${p}/instances/${enc(id)}/connect`, {}),
+  localInstances: () => req<LocalInstance[]>("GET", "/local/instances"),
+  connectLocal: (input: { url?: string; port?: number; name?: string }) => req<Connection>("POST", "/local/connect", input),
   forgetHost: (p: PlatformId, id: string) => req("DELETE", `/accounts/${p}/instances/${enc(id)}/host`),
   disconnect: () => req("DELETE", "/connection"),
   pro: (id: string, i: number, fresh = false) => req<{ name: string | null }>(fresh ? "POST" : "GET", `/pro/${enc(id)}/${i}`, fresh ? {} : undefined),

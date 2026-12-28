@@ -34,6 +34,7 @@ export function MissingGuide() {
   const uniq = (k: "models" | "nodes") => [...new Set(bad.flatMap((w) => w.missing![k]))].sort();
   const models = uniq("models"), nodes = uniq("nodes");
   const aigate = connection.key?.startsWith("aigate:") ?? false;
+  const local = !!connection.local || (connection.key?.startsWith("local:") ?? false);
   // 连上一台缺模型的实例，主动提示一次
   useEffect(() => {
     if (!live || !connection.key || !models.length || asked.current === connection.key) return;
@@ -73,7 +74,8 @@ export function MissingGuide() {
                 <Step n={4}>回到这里点 <b>重新读取</b>。如果还缺，在 ComfyUI 页面点一下 <b>刷新models</b> 再试</Step>
               </ol>
             )}
-            {!sync && !aigate && models.length > 0 && <Zh>按你所用镜像的说明补齐模型，再回来重新读取；不清楚就联系客服。</Zh>}
+            {!sync && local && models.length > 0 && <Zh>这是本机实例。请确认麒扉镜像里已包含上述模型或节点，再回来重新读取。</Zh>}
+            {!sync && !aigate && !local && models.length > 0 && <Zh>按你所用镜像的说明补齐模型，再回来重新读取；不清楚就联系客服。</Zh>}
             {bad.length > 0 && (
               <details className="rounded-lg border px-3 py-2 text-xs" open={!sync}>
                 <summary className="text-muted-foreground">缺少清单：{models.length > 0 && `模型 ${models.length} 个`}{models.length > 0 && nodes.length > 0 && "，"}{nodes.length > 0 && `节点 ${nodes.length} 个`}</summary>

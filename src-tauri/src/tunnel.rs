@@ -31,7 +31,7 @@ impl client::Handler for Verify {
 }
 enum Transport {
     Ssh(client::Handle<Verify>),
-    #[cfg(test)]
+    /// 仅限本机 127.0.0.1 直连（不走 SSH，也不走系统代理）
     Tcp(String),
 }
 pub trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
@@ -70,14 +70,20 @@ impl Comfy {
         }
         Ok((Self { t: Transport::Ssh(c), port: 8188 }, fp.unwrap_or_default()))
     }
+    /// 直连本机回环地址 127.0.0.1:<port>，不开放局域网或外网地址
+    pub fn local(port: u16) -> Self {
+        Self { t: Transport::Tcp(format!("127.0.0.1:{port}")), port: port as u32 }
+    }
     #[cfg(test)]
     pub fn tcp(addr: String) -> Self {
         Self { t: Transport::Tcp(addr), port: 8188 }
     }
+    pub fn is_local(&self) -> bool {
+        matches!(self.t, Transport::Tcp(_))
+    }
     pub fn closed(&self) -> bool {
         match &self.t {
             Transport::Ssh(h) => h.is_closed(),
-            #[cfg(test)]
             Transport::Tcp(_) => false,
         }
     }
@@ -96,7 +102,6 @@ impl Comfy {
                     let ch = h.channel_open_direct_tcpip("127.0.0.1", self.port, "127.0.0.1", 0).await.map_err(|_| if h.is_closed() { err("LOST", "和实例的连接断了") } else { err("COMFY_DOWN", "ComfyUI 没有响应，可能还在启动") })?;
                     send(TokioIo::new(ch.into_stream()), req).await
                 }
-                #[cfg(test)]
                 Transport::Tcp(a) => send(TokioIo::new(tokio::net::TcpStream::connect(a.as_str()).await.map_err(lost)?), req).await,
             }
         };
@@ -110,7 +115,6 @@ impl Comfy {
                 let ch = tokio::time::timeout(Duration::from_secs(20), h.channel_open_direct_tcpip("127.0.0.1", self.port, "127.0.0.1", 0)).await.map_err(|_| err("LOST", "实例没有响应"))?.map_err(|_| err("LOST", "和实例的连接断了"))?;
                 Ok(Box::new(ch.into_stream()))
             }
-            #[cfg(test)]
             Transport::Tcp(a) => Ok(Box::new(tokio::net::TcpStream::connect(a.as_str()).await.map_err(|_| err("LOST", "连不上"))?)),
         }
     }

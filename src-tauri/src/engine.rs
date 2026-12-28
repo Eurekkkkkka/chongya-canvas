@@ -22,6 +22,7 @@ use std::{
 };
 
 const FOLDER: &str = "按用途分类（最常使用）/";
+pub const LOCAL_LABEL: &str = "本机实例";
 fn enc(s: &str) -> String {
     utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
 }
@@ -31,6 +32,7 @@ pub struct Session {
     pub name: String,
     comfy: Comfy,
     image: Option<String>, // 平台说的镜像编号
+    local: bool,
     flows: Vec<Flow>,
     info: Value,
     client: String, // 提交任务和收进度用同一个编号，ComfyUI 只把进度发给它
@@ -109,7 +111,7 @@ impl Engine {
     }
     pub fn status(&self) -> Value {
         match self.current() {
-            Some(s) => json!({"connected": true, "key": s.key, "name": s.name, "info": s.info, "workflows": s.flows.len()}),
+            Some(s) => json!({"connected": true, "key": s.key, "name": s.name, "local": s.local, "info": s.info, "workflows": s.flows.len()}),
             None => json!({"connected": false, "lost": self.session.lock().unwrap().is_some()}),
         }
     }
@@ -126,10 +128,19 @@ impl Engine {
         }
         self.attach(key, name, image, c).await
     }
-    /// 探测 ComfyUI 端口、读取工作流
-    pub async fn attach(&self, key: String, name: String, image: Option<String>, mut c: Comfy) -> Res<Value> {
+    /// 直连本机麒扉（KeaFlow）实例，仅限 127.0.0.1:<port>
+    pub async fn connect_local(&self, key: String, name: String, port: u16) -> Res<Value> {
+        let _one = self.connecting.try_lock().map_err(|_| err("BUSY", "正在连接，请稍等"))?;
+        self.attach_mode(key, name, None, Comfy::local(port), true).await
+    }
+    /// 探测 ComfyUI 端口、读取工作流（云端默认严格要求鉴权插件）
+    pub async fn attach(&self, key: String, name: String, image: Option<String>, c: Comfy) -> Res<Value> {
+        self.attach_mode(key, name, image, c, false).await
+    }
+    async fn attach_mode(&self, key: String, name: String, image: Option<String>, mut c: Comfy, allow_unsigned_local: bool) -> Res<Value> {
+        let ports: Vec<u32> = if allow_unsigned_local && c.is_local() { vec![c.port] } else { vec![8188, 80] };
         let mut stats = None;
-        for p in [8188, 80] {
+        for p in ports {
             c.port = p;
             if let Ok(r) = c.get("/system_stats").await {
                 if let Some(v) = r.json().ok().filter(|v| v["system"].is_object()) {
@@ -138,12 +149,11 @@ impl Engine {
                 }
             }
         }
-        let stats = stats.ok_or_else(|| err("COMFY_DOWN", "实例连上了，但 ComfyUI 没有响应。刚开机的话等一两分钟再试"))?;
-        let (flows, seal) = load(&c, &self.key, image.as_deref()).await?;
-        let g = &stats["devices"][0];
-        let info = json!({"gpu": g["name"].as_str().map(|n| n.trim_start_matches("cuda:0 ").split(" : ").next().unwrap_or(n).replace("NVIDIA GeForce ", "")), "vramGB": g["vram_total"].as_f64().map(|v| (v / 1073741824.0).round()), "comfy": stats["system"]["comfyui_version"], "image": seal});
+        let stats = stats.ok_or_else(|| err("COMFY_DOWN", if allow_unsigned_local { "连不上本机 ComfyUI，确认麒扉实例已启动且端口正确" } else { "实例连上了，但 ComfyUI 没有响应。刚开机的话等一两分钟再试" }))?;
+        let (flows, seal) = load(&c, &self.key, image.as_deref(), allow_unsigned_local).await?;
+        let info = crate::local::info_from_stats(&stats, &seal);
         let client = format!("course-canvas-{}", uuid::Uuid::new_v4().simple());
-        let s = Arc::new(Session { key, name, comfy: c, image, flows, info, client: client.clone() });
+        let s = Arc::new(Session { key, name, comfy: c, image, local: allow_unsigned_local, flows, info, client: client.clone() });
         *self.cur.lock().unwrap() = Some(Arc::downgrade(&s));
         *self.session.lock().unwrap() = Some(s);
         self.watch(client);
@@ -151,7 +161,7 @@ impl Engine {
     }
     pub async fn refresh(&self) -> Res<Value> {
         let s = self.need()?;
-        let (flows, seal) = load(&s.comfy, &self.key, s.image.as_deref()).await?;
+        let (flows, seal) = load(&s.comfy, &self.key, s.image.as_deref(), s.local).await?;
         let mut info = s.info.clone();
         info["image"] = json!(seal);
         // 连接放在会话里不可克隆，刷新时换出旧会话再装回
@@ -358,7 +368,7 @@ impl Engine {
                 self.view(&id, "queued", 0)
             }
             Ok(r) => {
-                let m = reject(&r.json().unwrap_or(Value::Null));
+                let m = reject_for(&r.json().unwrap_or(Value::Null), s.local);
                 self.tasks.lock().unwrap().remove(&id);
                 self.save_tasks()?;
                 Err(err("REJECTED", &m))
@@ -414,7 +424,7 @@ impl Engine {
         let e = &h[&t.prompt_id];
         if e.is_object() {
             if e["status"]["status_str"] == json!("error") {
-                return self.fail(id, &execution_error(&e["status"]["messages"]));
+                return self.fail(id, &execution_error_for(&e["status"]["messages"], s.local));
             }
             let f = s.flows.iter().find(|f| f.id() == t.workflow);
             let mut results = self.collect(&s, store, e, f).await?;
@@ -633,19 +643,26 @@ fn now() -> u64 {
 fn read(store: &Store, asset: &str) -> Res<(&'static str, Vec<u8>)> {
     store.read_asset(asset, None).map(|x| (x.0, x.1)).ok_or_else(|| err("NOT_FOUND", "素材文件不见了"))
 }
-/// 先和镜像的鉴权插件握手，通过了才解析工作流。另外返回镜像名
-async fn load(c: &Comfy, key: &[u8], image: Option<&str>) -> Res<(Vec<Flow>, String)> {
-    let nonce = auth::nonce();
-    let r = c.post(auth::PATH, &json!({"nonce": nonce})).await?;
-    if matches!(r.status, 404 | 405) {
-        return Err(auth::missing()); // 没装插件
-    }
-    if r.status != 200 {
-        return Err(err("COMFY", "镜像鉴权没有响应，稍后再试"));
-    }
-    let lic = License::open(key, &nonce, &r.body, image)?;
+/// 先和镜像的鉴权插件握手，通过了才解析工作流。另外返回镜像名。
+/// 云端（云扉/仙宫云）始终校验慎银镜像；本机麒扉模式完全跳过镜像鉴权，任意镜像都能直接用。
+async fn load(c: &Comfy, key: &[u8], image: Option<&str>, skip_image_auth: bool) -> Res<(Vec<Flow>, String)> {
+    let seal = if skip_image_auth {
+        LOCAL_LABEL.into()
+    } else {
+        let nonce = auth::nonce();
+        let r = c.post(auth::PATH, &json!({"nonce": nonce})).await?;
+        if matches!(r.status, 404 | 405) {
+            return Err(auth::missing()); // 云端没装插件
+        }
+        if r.status != 200 {
+            return Err(err("COMFY", "镜像鉴权没有响应，稍后再试"));
+        }
+        License::open(key, &nonce, &r.body, image)?.name
+    };
     let oi = c.get("/object_info").await?.json()?;
-    let l = c.get("/userdata?dir=workflows&recurse=true&split=false&full_info=true").await?.json()?;
+    let lr = c.get("/userdata?dir=workflows&recurse=true&split=false&full_info=true").await?;
+    // 未修改过的本机 ComfyUI 若还没有 workflows/ 目录可能返回 404，视为暂无工作流而非连接失败
+    let l = if lr.status == 200 { lr.json().unwrap_or(Value::Null) } else if skip_image_auth && matches!(lr.status, 404 | 405) { Value::Array(vec![]) } else { lr.json()? };
     let all: Vec<&str> = l.as_array().into_iter().flatten().filter_map(|f| f["path"].as_str()).filter(|p| p.ends_with(".json")).collect();
     // 有“按用途分类”就只读它和根目录下直接放的（用户自己加的定制工作流）；
     // 别的分类文件夹是同一批工作流换个分法，不重复读。多参考工作流放哪都认
@@ -667,15 +684,26 @@ async fn load(c: &Comfy, key: &[u8], image: Option<&str>) -> Res<(Vec<Flow>, Str
             }
         }
     }
-    Ok((flows, lic.name))
+    Ok((flows, seal))
 }
+fn missing_model_msg(m: &str, local: bool) -> String {
+    if local {
+        format!("本机实例里缺模型 {m}，请在麒扉镜像中补齐模型")
+    } else {
+        format!("实例里缺模型 {m}，先同步云扉公模库")
+    }
+}
+#[cfg(test)]
 fn reject(v: &Value) -> String {
+    reject_for(v, false)
+}
+fn reject_for(v: &Value, local: bool) -> String {
     for n in v["node_errors"].as_object().into_iter().flat_map(|m| m.values()) {
         if let Some(e) = n["errors"].get(0) {
             let d = e["details"].as_str().unwrap_or("");
             if e["type"] == json!("value_not_in_list") || d.contains("not in") {
                 if let Some(m) = model_name(d) {
-                    return format!("实例里缺模型 {m}，先同步云扉公模库");
+                    return missing_model_msg(m, local);
                 }
             }
             return why(n["class_type"].as_str().unwrap_or(""), e);
@@ -705,7 +733,11 @@ fn model_name(t: &str) -> Option<&str> {
         [".safetensors", ".pth", ".pt", ".ckpt", ".gguf", ".onnx"].iter().any(|e| w.ends_with(e)).then_some(w)
     })
 }
+#[cfg(test)]
 fn execution_error(m: &Value) -> String {
+    execution_error_for(m, false)
+}
+fn execution_error_for(m: &Value, local: bool) -> String {
     for x in m.as_array().into_iter().flatten() {
         match x[0].as_str() {
             Some("execution_interrupted") => return "任务被中断".into(),
@@ -717,7 +749,7 @@ fn execution_error(m: &Value) -> String {
                 }
                 if low.contains("no such file") || low.contains("not found") || low.contains("not in list") || low.contains("does not exist") || low.contains("is in list") {
                     if let Some(m) = model_name(t) {
-                        return format!("实例里缺模型 {m}，先同步云扉公模库");
+                        return missing_model_msg(m, local);
                     }
                 }
                 return format!("{} 出错：{}", x[1]["node_type"].as_str().unwrap_or("节点"), t.lines().next().unwrap_or("").chars().take(160).collect::<String>());
@@ -963,6 +995,36 @@ pub mod tests {
         assert!(sent.contains("\"3\":{") && !sent.contains("\"4\":{"), "{sent}"); // 没选的输出不跑
         assert_eq!(l.iter().filter(|x| x.starts_with("POST /upload")).count(), 1);
     }
+    #[tokio::test]
+    async fn local_mode_skips_image_auth() {
+        let oi = json!({"LoadImage": {"input": {"required": {"image": [["a.png"], {"image_upload": true}]}}}, "SaveImage": {"input": {"required": {"images": ["IMAGE"]}}}});
+        let wf = json!({"nodes": [{"id": 1, "type": "LoadImage", "widgets_values": ["x.png", "image"]}, {"id": 2, "type": "SaveImage", "inputs": [{"name": "images", "link": 1}]}], "links": [[1,1,0,2,0,"IMAGE"]]});
+        // 本机实例完全跳过镜像鉴权，任意镜像都能直接连
+        let (addr, log, _) = comfy(vec![
+            ("GET /system_stats", js(json!({"system": {"comfyui_version": "0.42"}, "devices": [{"name": "cuda:0 NVIDIA GeForce RTX 4060", "vram_total": 8589934592u64}]}))),
+            ("GET /object_info", js(oi.clone())),
+            ("GET /userdata?", js(json!([{"path": "图片编辑丨Krea2.json"}]))),
+            ("GET /userdata/", js(wf.clone())),
+            (SEAL, b"{}".to_vec()),
+        ]).await;
+        let port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+        let e = engine(std::env::temp_dir().join(format!("cc-local-{}", uuid::Uuid::new_v4())));
+        let st = e.connect_local(format!("local:{port}"), "图片编辑丨Krea2".into(), port).await.unwrap();
+        assert_eq!(st["connected"], true);
+        assert_eq!(st["local"], true);
+        assert_eq!(st["info"]["image"], LOCAL_LABEL);
+        assert_eq!(st["workflows"], 1);
+        assert!(!log.lock().unwrap().iter().any(|l| l.starts_with(SEAL)));
+        assert!(missing_model_msg("m.safetensors", true).contains("麒扉"));
+        // 若本机 ComfyUI 还没有 workflows/ 目录（404），仍应成功连上并返回 0 条工作流
+        let (empty_addr, _, _) = comfy(vec![
+            ("GET /system_stats", js(json!({"system": {"comfyui_version": "0.42"}, "devices": [{}]}))),
+            ("GET /object_info", js(json!({}))),
+        ]).await;
+        let empty_port: u16 = empty_addr.rsplit(':').next().unwrap().parse().unwrap();
+        let st2 = e.connect_local(format!("local:{empty_port}"), "empty".into(), empty_port).await.unwrap();
+        assert_eq!((st2["connected"].as_bool(), st2["workflows"].as_u64()), (Some(true), Some(0)));
+    }
     #[test]
     fn friendly_errors() {
         assert!(execution_error(&json!([["execution_error", {"exception_message": "CUDA Out of memory", "node_type": "K"}]])).contains("显存不够"));
@@ -1017,7 +1079,7 @@ mod live_tests {
             tokio::time::sleep(Duration::from_secs(5)).await;
         });
         let e = Engine::new(std::env::temp_dir());
-        let s = Arc::new(Session { key: "k".into(), name: "n".into(), comfy: Comfy::tcp(a), image: None, flows: vec![], info: Value::Null, client: "course-canvas-x".into() });
+        let s = Arc::new(Session { key: "k".into(), name: "n".into(), comfy: Comfy::tcp(a), image: None, local: false, flows: vec![], info: Value::Null, client: "course-canvas-x".into() });
         *e.cur.lock().unwrap() = Some(Arc::downgrade(&s));
         *e.session.lock().unwrap() = Some(s);
         e.live.lock().unwrap().extend(live());

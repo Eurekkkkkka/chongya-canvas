@@ -130,6 +130,20 @@ test("DPAPI 加密往返，磁盘上没有明文", { skip: process.platform !== 
   await vault(d).del("aigate");
   assert.equal(await vault(d).has("aigate"), false);
 });
+test("本机麒扉连接：仅允许 127.0.0.1，拒绝局域网和 https", () =>
+  run({}, async ({ b, H }) => {
+    const post = (body) => fetch(b + "/api/local/connect", { method: "POST", headers: H, body: JSON.stringify(body) });
+    assert.equal((await post({ url: "http://192.168.1.5:8188" })).status, 400);
+    assert.equal((await post({ url: "https://127.0.0.1:8188" })).status, 400);
+    assert.equal((await post({ url: "http://example.com:8188" })).status, 400);
+    const ok = await (await post({ url: "http://127.0.0.1:18188", name: "图片编辑丨Krea2" })).json();
+    assert.equal(ok.connected, true);
+    assert.equal(ok.local, true);
+    assert.equal(ok.key, "local:18188");
+    const list = await fetch(b + "/api/local/instances", { headers: H });
+    assert.equal(list.status, 200);
+    assert.ok(Array.isArray(await list.json()));
+  }));
 test("项目：新建、保存、列表、删除进已删除文件夹，坏内容拒绝", () =>
   run({}, async ({ b, H }) => {
     const call = (m, p, o) => fetch(b + "/api/projects" + p, { method: m, headers: H, body: o && JSON.stringify(o) });

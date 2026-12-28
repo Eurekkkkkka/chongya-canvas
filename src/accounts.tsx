@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Zh } from "@/components/zh";
-import { KeyRound, Plug, Power, RefreshCw, Timer, Trash2, Unplug } from "lucide-react";
+import { KeyRound, Laptop, Plug, Power, RefreshCw, Timer, Trash2, Unplug } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
-import { api, ApiError, type Instance, type Overview, type PlatformId } from "@/lib/api";
+import { api, ApiError, type Instance, type LocalInstance, type Overview, type PlatformId } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { LlmSettings } from "@/llm-settings";
@@ -19,7 +19,7 @@ const STATE: Record<string, [string, "success" | "warning" | "secondary" | "info
 // 两个平台一直都挂着、叠在同一格里：切换只换显隐，高度不变，数据不重新加载
 const cache: Record<PlatformId, { has: boolean | null; data: Overview | null }> = { aigate: { has: null, data: null }, xiangong: { has: null, data: null } };
 
-export type AccountTab = PlatformId | "llm";
+export type AccountTab = PlatformId | "local" | "llm";
 export function Accounts({ open, onOpenChange, tab: want }: { open: boolean; onOpenChange: (o: boolean) => void; tab?: AccountTab | null }) {
   const [tab, setTab] = useState<AccountTab>("aigate");
   useEffect(() => { if (open && want) setTab(want); }, [open, want]);
@@ -27,17 +27,19 @@ export function Accounts({ open, onOpenChange, tab: want }: { open: boolean; onO
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>连接云平台</DialogTitle>
-          <DialogDescription>{tab === "llm" ? "接入语言模型，用来优化提示词和 AI 助手。" : "令牌加密保存在这台电脑上，只发给对应平台。"}</DialogDescription>
+          <DialogTitle>连接实例</DialogTitle>
+          <DialogDescription>{tab === "local" ? "直连本机 127.0.0.1 运行的麒扉实例，无需令牌。" : tab === "llm" ? "接入语言模型，用来优化提示词和 AI 助手。" : "令牌加密保存在这台电脑上，只发给对应平台。"}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <Tabs value={tab} onValueChange={(v) => setTab(v as AccountTab)}>
             <TabsList>
+              <TabsTab value="local">麒扉（本机）</TabsTab>
               <TabsTab value="aigate">智算云扉</TabsTab>
               <TabsTab value="xiangong">仙宫云</TabsTab>
               <TabsTab value="llm">语言模型</TabsTab>
             </TabsList>
             <div className="grid min-h-56 pt-3">
+              <TabsPanel value="local" keepMounted hidden={false} className={cn("[grid-area:1/1]", tab !== "local" && "invisible")} inert={tab !== "local"}><LocalKeaFlow active={open && tab === "local"} /></TabsPanel>
               {(["aigate", "xiangong"] as const).map((p) => <TabsPanel key={p} value={p} keepMounted hidden={false} className={cn("[grid-area:1/1]", tab !== p && "invisible")} inert={tab !== p}><Platform id={p} /></TabsPanel>)}
               <TabsPanel value="llm" keepMounted hidden={false} className={cn("[grid-area:1/1]", tab !== "llm" && "invisible")} inert={tab !== "llm"}><LlmSettings /></TabsPanel>
             </div>
@@ -45,6 +47,143 @@ export function Accounts({ open, onOpenChange, tab: want }: { open: boolean; onO
         </DialogPanel>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function LocalKeaFlow({ active }: { active: boolean }) {
+  const conn = useStore((s) => s.connection);
+  const sync = useStore((s) => s.syncConnection);
+  const running = useStore((s) => s.nodes.filter((n) => ["queued", "running"].includes(n.run.status)).length);
+  const [list, setList] = useState<LocalInstance[] | null>(null);
+  const [manual, setManual] = useState(() => localStorage.getItem("local.url") ?? "");
+  const [busy, setBusy] = useState(false);
+  const [linkingKey, setLinkingKey] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const probe = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setList(await api.localInstances());
+    } catch (e) {
+      setError((e as Error).message);
+      setList([]);
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (active) void probe();
+  }, [active, probe]);
+
+  const formatConnected = (c: { info?: { image?: string; gpu: string | null; vramGB: number | null; comfy: string | null }; workflows?: number }) => {
+    const img = c.info?.image;
+    const parts = [img, c.info?.gpu, c.info?.vramGB && `${c.info.vramGB} GB`, c.info?.comfy && `ComfyUI ${c.info.comfy}`].filter(Boolean);
+    return `已连上：${parts.join(" · ")}，读到 ${c.workflows ?? 0} 条工作流`;
+  };
+
+  const connectOne = async (payload: { url?: string; port?: number; name?: string }, key: string) => {
+    setLinkingKey(key);
+    setError(null);
+    setMsg("正在连接本机实例并读取工作流…");
+    try {
+      const c = await api.connectLocal(payload);
+      await sync();
+      setMsg(formatConnected(c));
+    } catch (e) {
+      setMsg(null);
+      setError((e as Error).message);
+    } finally {
+      setLinkingKey(null);
+    }
+  };
+
+  const disconnect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.disconnect();
+      await sync();
+      setMsg("已断开本机连接");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitManual = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = manual.trim();
+    if (!val) return;
+    localStorage.setItem("local.url", val);
+    void connectOne({ url: val }, "manual");
+  };
+
+  const localConnected = conn.connected && !!conn.local;
+
+  return (
+    <div className="space-y-4">
+      {error && <Alert variant="error"><AlertTitle>没有连上本机实例</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+      <div className="flex items-center gap-3 rounded-xl border p-3">
+        <Laptop className="size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1 text-sm">
+          <div className="font-medium">本机直连（127.0.0.1）</div>
+          <Zh className="text-muted-foreground text-xs">{list === null ? "正在探测本机运行中的麒扉实例…" : list.length ? `发现 ${list.length} 个可用实例` : "暂未探测到运行中的实例，可先启动麒扉或手动填地址"}</Zh>
+        </div>
+        <Button size="icon-sm" variant="ghost" aria-label="重新探测" title="重新探测本机实例" loading={busy} onClick={() => void probe()}><RefreshCw /></Button>
+      </div>
+
+      {list && list.length > 0 && (
+        <ul className="space-y-2">
+          {list.map((i) => {
+            const mine = conn.connected && conn.key === `local:${i.port}`;
+            return (
+              <li key={i.port} className="rounded-xl border p-3">
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-sm">{i.name}</div>
+                    <div className="truncate text-muted-foreground text-xs">{[i.url, i.gpu, i.vramGB != null && `${i.vramGB} GB`, i.comfy && `ComfyUI ${i.comfy}`].filter(Boolean).join(" · ")}</div>
+                  </div>
+                  {mine && <Badge variant="info">使用中</Badge>}
+                  <Badge variant="success">运行中</Badge>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {mine ? (
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void disconnect()}><Unplug />断开</Button>
+                  ) : (
+                    <Button size="sm" loading={linkingKey === `port:${i.port}`} disabled={busy || running > 0} title={running > 0 ? "有任务在跑，先等它完成" : undefined} onClick={() => void connectOne({ port: i.port, name: i.name }, `port:${i.port}`)}><Plug />使用这台</Button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {localConnected && !(list ?? []).some((i) => conn.key === `local:${i.port}`) && (
+        <div className="flex items-center gap-2 rounded-xl border p-3">
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium text-sm">{conn.name}</div>
+            <div className="truncate text-muted-foreground text-xs">{[conn.key?.replace(/^local:/, "http://127.0.0.1:"), conn.info?.gpu, conn.info?.vramGB != null && `${conn.info.vramGB} GB`].filter(Boolean).join(" · ")}</div>
+          </div>
+          <Badge variant="info">使用中</Badge>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void disconnect()}><Unplug />断开</Button>
+        </div>
+      )}
+
+      <form onSubmit={submitManual} className="space-y-2">
+        <label htmlFor="local-keaflow-url" className="font-medium text-sm">手动填写本机地址</label>
+        <div className="flex gap-2">
+          <Input id="local-keaflow-url" autoComplete="off" spellCheck={false} placeholder="http://127.0.0.1:8188 或端口号" value={manual} onChange={(e) => setManual(e.target.value)} />
+          <Button type="submit" loading={linkingKey === "manual"} disabled={!manual.trim() || busy || running > 0}>连接</Button>
+        </div>
+        <Zh className="text-muted-foreground text-xs">先在麒扉客户端启动实例（如「图片编辑丨Krea2」），再点探测或粘贴本机端口。仅允许本机 127.0.0.1 地址，无需令牌，不会暴露到局域网。</Zh>
+      </form>
+      {msg && <Zh role="status" className="text-muted-foreground text-xs">{msg}</Zh>}
+    </div>
   );
 }
 
