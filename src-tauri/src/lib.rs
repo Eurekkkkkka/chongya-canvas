@@ -1,6 +1,7 @@
 mod auth;
 mod chats;
 pub mod llm;
+pub mod local;
 mod director;
 mod refs;
 pub mod engine;
@@ -139,6 +140,21 @@ impl App {
         let ok = || json!({"ok": true});
         match (method, p.as_slice()) {
             (m, ["accounts", rest @ ..]) => self.accounts(m, rest, &body).await,
+            ("GET", ["local", "instances"]) => Ok(serde_json::to_value(local::discover().await).unwrap_or_else(|_| json!([]))),
+            ("POST", ["local", "connect"]) => {
+                let port = match (body["port"].as_u64(), body["url"].as_str()) {
+                    (Some(p), _) if (1..=65535).contains(&p) => p as u16,
+                    (_, Some(u)) => local::parse_local_port(u)?,
+                    _ => return Err(err("BAD_REQUEST", "请输入本机地址，例如 http://127.0.0.1:8188")),
+                };
+                let name = body["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("麒扉（本机）:{port}"));
+                self.engine.connect_local(format!("local:{port}"), name, port).await
+            }
             ("GET", ["connection"]) => Ok(self.engine.status()),
             ("DELETE", ["connection"]) => {
                 self.engine.disconnect();
@@ -342,6 +358,12 @@ mod tests {
         a.secrets.set("aigate", "t").unwrap();
         assert_eq!(a.api("POST", "/accounts/aigate/instances/1/shutdown", json!({})).await.unwrap_err().code, "BAD_REQUEST");
         assert_eq!(a.api("POST", "/accounts/aigate/instances/1/release", json!({})).await.unwrap_err().code, "BAD_REQUEST");
+    }
+    #[tokio::test]
+    async fn local_connect_rejects_non_loopback() {
+        let a = app();
+        assert_eq!(a.api("POST", "/local/connect", json!({"url": "http://192.168.1.2:8188"})).await.unwrap_err().code, "BAD_REQUEST");
+        assert_eq!(a.api("POST", "/local/connect", json!({"url": "https://127.0.0.1:8188"})).await.unwrap_err().code, "BAD_REQUEST");
     }
     #[tokio::test]
     async fn tasks_need_connection() {

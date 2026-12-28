@@ -12,6 +12,51 @@ const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".
 const ASSET = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "video/mp4": ".mp4", "video/webm": ".webm", "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/mp4": ".m4a" };
 const STATUS = { AUTH: 401, NO_TOKEN: 409, NO_MODEL: 409, LLM: 502, NOT_FOUND: 404, BAD_REQUEST: 400, TOO_LARGE: 413 };
 
+const LOCAL_PORTS = [8188, 8189, 8190, 8191, 8192, 8193, 8194, 8195, 18188];
+function parseLocalPort(input) {
+  const raw = String(input ?? "").trim();
+  if (!raw) throw new PlatformError("BAD_REQUEST", "请输入本机地址，例如 http://127.0.0.1:8188");
+  if (/^\d+$/.test(raw)) {
+    const p = Number(raw);
+    if (p >= 1 && p <= 65535) return p;
+    throw new PlatformError("BAD_REQUEST", "端口号必须在 1 到 65535 之间");
+  }
+  if (/[@?#\s]/.test(raw)) throw new PlatformError("BAD_REQUEST", "地址格式不对，只支持 http://127.0.0.1:<端口>");
+  let rest = raw;
+  if (raw.startsWith("http://")) rest = raw.slice(7);
+  else if (raw.includes("://")) throw new PlatformError("BAD_REQUEST", "仅支持 http://127.0.0.1:<端口> 本机直连");
+  const hp = rest.replace(/\/+$/, "");
+  if (hp.includes("/")) throw new PlatformError("BAD_REQUEST", "地址里不要带路径，例如 http://127.0.0.1:8188");
+  const i = hp.indexOf(":");
+  if (i <= 0) throw new PlatformError("BAD_REQUEST", "缺少端口号，例如 http://127.0.0.1:8188");
+  const host = hp.slice(0, i).toLowerCase(), ps = hp.slice(i + 1);
+  if (host !== "127.0.0.1" && host !== "localhost") throw new PlatformError("BAD_REQUEST", "为了安全，仅支持连接本机 127.0.0.1 地址，不支持局域网或外网地址");
+  const p = Number(ps);
+  if (!/^\d+$/.test(ps) || p < 1 || p > 65535) throw new PlatformError("BAD_REQUEST", "端口号必须在 1 到 65535 之间");
+  return p;
+}
+async function probeLocalPort(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/system_stats`, { signal: AbortSignal.timeout(800), redirect: "error" });
+    if (!r.ok) return null;
+    const j = await r.json().catch(() => null);
+    if (!j?.system || typeof j.system !== "object") return null;
+    const g = j.devices?.[0];
+    return {
+      id: String(port),
+      name: `麒扉（本机）:${port}`,
+      port,
+      url: `http://127.0.0.1:${port}`,
+      gpu: g?.name ? String(g.name).replace(/^cuda:0 /, "").split(" : ")[0].replace("NVIDIA GeForce ", "") : null,
+      vramGB: typeof g?.vram_total === "number" ? Math.round(g.vram_total / 1073741824) : null,
+      comfy: j.system.comfyui_version ? String(j.system.comfyui_version) : null,
+      source: "probe",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions = {}, secrets = vault(dataDir), dist = path.join(here, "../dist"), demoDelay = 900 }) {
   const session = crypto.randomBytes(24).toString("hex");
   const catalog = JSON.parse(readFileSync(path.join(here, "data/catalog.json"), "utf8"));
@@ -24,6 +69,7 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
   let last = null; // 开发用：最近一次提交，测试核对用
   let output = null;
   let live = null; // 开发用：假装连着某台实例
+  let liveName = null;
   const bad = (m) => new PlatformError("BAD_REQUEST", m);
   const known = (p) => {
     if (!Object.hasOwn(platforms, p)) throw new PlatformError("NOT_FOUND", "不支持的平台");
@@ -127,6 +173,21 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
         return send(200, { ok: true });
       }
     }
+    if (p[0] === "local") {
+      if (p[1] === "instances" && m === "GET") {
+        const found = (await Promise.all(LOCAL_PORTS.map(probeLocalPort))).filter(Boolean);
+        return send(200, found);
+      }
+      if (p[1] === "connect" && m === "POST") {
+        const b = await json(req);
+        const port = typeof b.port === "number" && Number.isInteger(b.port) && b.port >= 1 && b.port <= 65535 ? b.port : parseLocalPort(b.url);
+        const name = typeof b.name === "string" && b.name.trim() ? b.name.trim() : `麒扉（本机）:${port}`;
+        live = `local:${port}`;
+        liveName = name;
+        await write(path.join(dataDir, "assets", sample), png);
+        return send(200, { connected: true, local: true, key: live, name, workflows: catalog.length, info: { gpu: "本机模拟", vramGB: 8, comfy: "dev", image: "本机实例" } });
+      }
+    }
     if (p[0] === "workflows" && m === "POST") return send(200, { connected: !!live });
     if (p[0] === "workflows" && m === "GET") return send(200, { source: live ? "live" : "offline", workflows: live === "xiangong:1001" ? catalog.filter((w) => w.status === "ready").slice(0, 5) : live ? [...(process.env.CANVAS_MISSING ? catalog.map((w, i) => (i % 4 ? { ...w, status: "adapting", missing: { models: ["示例模型.safetensors", `模型${i % 3}.safetensors`], nodes: [] } } : w)) : catalog), demoPro] : catalog });
     const set = { dir: output, suggested: "D:\\文档\\冲呀AI画布\\output" };
@@ -142,8 +203,9 @@ export function createBridge({ dataDir, platforms = PLATFORMS, platformOptions =
     if (p[0] === "values") return send(200, ["站姿", "坐姿"].flatMap((g) => Array.from({ length: 6 }, (_, i) => ["正面", "侧面"].map((v) => `[标准全身] ${g} / P0${10 + i} ${g}动作${i + 1} / ${v}`)).flat()));
     if (p[0] === "pro") return send(200, { name: p[2] === "2" ? null : sample });
     if (p[0] === "connection") {
-      if (m === "DELETE") live = null;
-      return send(200, { connected: !!live, key: live, name: "漫剧课程实例", workflows: catalog.length, info: { gpu: "RTX 5090", vramGB: 32, comfy: "0.42.1" } });
+      if (m === "DELETE") { live = null; liveName = null; }
+      const isLocal = !!live && live.startsWith("local:");
+      return send(200, { connected: !!live, local: isLocal, key: live, name: isLocal ? (liveName || `麒扉（本机）:${live.slice(6)}`) : "漫剧课程实例", workflows: catalog.length, info: { gpu: isLocal ? "本机模拟" : "RTX 5090", vramGB: isLocal ? 8 : 32, comfy: "0.42.1" } });
     }
     if (p[0] === "projects") {
       const dir = path.join(dataDir, "projects");

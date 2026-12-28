@@ -86,7 +86,7 @@ export function Library({ onAdd, onConnect }: { onAdd: (w: Workflow) => void; on
           <div className="space-y-3 text-balance">
             <Plug className="mx-auto size-6 text-muted-foreground" />
             <div className="space-y-1"><Zh className="font-medium text-sm">还没连实例</Zh><Zh className="text-muted-foreground text-xs">连上后会读取这台实例里的工作流，有几条就显示几条</Zh></div>
-            <Button size="sm" onClick={onConnect}>连接云平台</Button>
+            <Button size="sm" onClick={onConnect}>连接实例</Button>
           </div>
         </div>
       ) : <ScrollArea ref={list} className="min-h-0 flex-1">
