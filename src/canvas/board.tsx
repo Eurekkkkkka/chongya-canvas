@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Copy, Download, FastForward, Hand, ListOrdered, Map as MapIcon, Maximize, Minus, MousePointer2, Play, Plus, Redo2, Square, Search, Trash2, Type, Undo2, Upload, Workflow as Tidy } from "lucide-react";
+import { Copy, Download, FastForward, Hand, ListOrdered, Map as MapIcon, Maximize, Minus, MousePointer2, Play, Plus, Redo2, Repeat, Square, Search, Trash2, Type, Undo2, Upload, Workflow as Tidy } from "lucide-react";
 import { InfiniteCanvas } from "./infinite-canvas";
 import { MediaIcon, NodeCard } from "./node-card";
 import { ProCard } from "./pro-card";
@@ -303,6 +303,7 @@ export function Board() {
         <button type="button" title="恢复 100%" className="w-11 rounded text-center text-xs tabular-nums hover:bg-accent" onClick={() => zoom(1 / g().viewport.k)}>{Math.round(s.viewport.k * 100)}%</button>
         <Tool label="放大" onClick={() => zoom(1.25)}><Plus /></Tool>
         <Tool label="显示全部（F）" onClick={fit}><Maximize /></Tool>
+        <Tool label={s.videoLoop ? "视频循环播放：已开启（点此关闭）" : "视频循环播放：已关闭（直播演示可开启）"} on={s.videoLoop} onClick={() => s.setVideoLoop(!s.videoLoop)}><Repeat /></Tool>
         <span className="relative"><Tool label={queue.open ? "隐藏任务队列" : "任务队列"} on={queue.open} onClick={() => queue.toggle()}><ListOrdered /></Tool>{queue.rows.length > 0 && <span className="pointer-events-none absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-info px-1 font-medium text-[10px] text-white tabular-nums">{queue.rows.length}</span>}</span>
         <Tool label={map ? "隐藏小地图" : "显示小地图"} on={map} onClick={() => { localStorage.setItem("map", map ? "0" : "1"); setMap(!map); }}><MapIcon /></Tool>
       </div>

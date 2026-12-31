@@ -236,7 +236,7 @@ function Tile({ item, title, onAdd, onDelete, picking, picked, onPick }: { item:
   const fail = (e: unknown) => useStore.setState({ notice: (e as Error).message });
   return (
     <div ref={ref} data-asset className={cn("asset-tile group relative overflow-hidden rounded-xl border bg-muted", picked && "ring-2 ring-primary")} draggable={!picking} onDragStart={(e) => { e.dataTransfer.setData("application/x-asset", JSON.stringify(r)); e.dataTransfer.effectAllowed = "copy"; }}>
-      <button type="button" aria-label={picking ? `选择${label}` : `查看${label}`} aria-pressed={picking ? picked : undefined} title={label} className="block aspect-square w-full overflow-hidden" onClick={() => (picking ? onPick() : useStore.setState({ preview: r }))}>
+      <button type="button" aria-label={picking ? `选择${label}` : `查看${label}`} aria-pressed={picking ? picked : undefined} title={label} className="block aspect-square w-full overflow-hidden" onClick={() => (picking ? onPick() : useStore.setState({ preview: r, previewNode: null }))}>
         {item.type === "audio" ? <span className="grid size-full place-items-center"><AudioLines className="size-7" style={{ color: "var(--p-audio)" }} /></span>
           : seen && (item.type === "image" ? <img src={thumbUrl(item.name)} alt="" draggable={false} decoding="async" className="size-full object-cover" />
             : <><video src={assetUrl(item.name) + "#t=0.1"} muted preload="metadata" className="pointer-events-none size-full object-cover" /><Film className="absolute top-1.5 left-1.5 size-4 rounded bg-black/50 p-0.5 text-white" /></>)}

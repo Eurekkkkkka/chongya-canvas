@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Zh, zh } from "@/components/zh";
-import { ArrowLeft, Cloud, CloudAlert, Download, Monitor, Moon, Sun } from "lucide-react";
+import { ArrowLeft, Cloud, CloudAlert, Download, Monitor, Moon, Repeat, Sun } from "lucide-react";
 import { Accounts, type AccountTab } from "@/accounts";
 import { ErrorBoundary } from "@/error-boundary";
 import { Board } from "@/canvas/board";
@@ -21,7 +21,7 @@ import { OutputButtons, OutputDialog } from "@/output";
 import { UpdateButton } from "@/update";
 import { WindowButtons } from "@/window-buttons";
 import { OptimizeDialog } from "@/canvas/optimize";
-import { isBusy, nodeW, projectFile, saveResult, useStore, useStatic } from "@/lib/store";
+import { isBusy, isLooping, nodeW, projectFile, saveResult, useStore, useStatic } from "@/lib/store";
 
 type Theme = "system" | "light" | "dark";
 const NEXT: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
@@ -85,6 +85,12 @@ export function App() {
     if (id && right > r.width) s.set({ viewport: { ...v, x: v.x - (right - r.width) } });
   };
   const running = s.nodes.filter(isBusy).length;
+  const previewNode = s.previewNode ? s.nodes.find((x) => x.id === s.previewNode) : undefined;
+  const previewLoop = isLooping(previewNode, s.videoLoop);
+  const togglePreviewLoop = () => {
+    if (previewNode) { s.mark(); s.patch(previewNode.id, { loop: !previewLoop }); }
+    else s.setVideoLoop(!s.videoLoop);
+  };
   const ThemeIcon = { system: Monitor, light: Sun, dark: Moon }[theme];
 
   return (
@@ -131,10 +137,10 @@ export function App() {
       <Tips />
       {s.projectId && <ErrorBoundary><OptimizeDialog /></ErrorBoundary>}
       <ErrorBoundary><Accounts open={accounts} tab={accountTab} onOpenChange={(o) => { setAccounts(o); if (!o) setAccountTab(null); }} /></ErrorBoundary>
-      <Dialog open={!!s.preview} onOpenChange={(o) => !o && s.set({ preview: null })}>
+      <Dialog open={!!s.preview} onOpenChange={(o) => !o && s.set({ preview: null, previewNode: null })}>
         <DialogPopup className="max-w-[min(92vw,1100px)] p-3">
-          <DialogTitle className="flex items-center gap-2 px-1 pr-9 pb-2 text-sm"><span className="min-w-0 truncate">{s.preview?.label}</span>{s.preview?.url && !s.preview.demo && <Button size="xs" variant="outline" onClick={() => s.preview && void saveResult(s.preview)}><Download />另存为</Button>}</DialogTitle>
-          <div className="relative overflow-hidden rounded-xl bg-muted [&_img]:max-h-[76vh] [&_video]:max-h-[76vh]">{s.preview && <Media r={s.preview} />}</div>
+          <DialogTitle className="flex items-center gap-2 px-1 pr-9 pb-2 text-sm"><span className="min-w-0 truncate">{s.preview?.label}</span>{s.preview?.url && s.preview.type === "video" && !s.preview.demo && <Button size="xs" variant={previewLoop ? "default" : "outline"} aria-pressed={previewLoop} onClick={togglePreviewLoop}><Repeat />{previewLoop ? "循环播放中" : "循环播放"}</Button>}{s.preview?.url && !s.preview.demo && <Button size="xs" variant="outline" onClick={() => s.preview && void saveResult(s.preview)}><Download />另存为</Button>}</DialogTitle>
+          <div className="relative overflow-hidden rounded-xl bg-muted [&_img]:max-h-[76vh] [&_video]:max-h-[76vh]">{s.preview && <Media r={s.preview} loop={previewLoop} />}</div>
         </DialogPopup>
       </Dialog>
     </div>

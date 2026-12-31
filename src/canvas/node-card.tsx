@@ -1,14 +1,14 @@
 import { memo, useState } from "react";
 import { Zh } from "@/components/zh";
 import { cameraText, LayoutEditor, MaskEditor, NodeSelect, PadControl, PlaceEditor, poseParts, SearchPicker, Shield, SizeControl, sourceOf } from "@/canvas/editors";
-import { AudioLines, Brush, ChevronDown, ChevronLeft, ChevronRight, Copy, Expand, Film, ImageIcon, Plus, Play, RotateCcw, SlidersHorizontal, Square, Trash2, TriangleAlert, Type, X } from "lucide-react";
+import { AudioLines, Brush, ChevronDown, ChevronLeft, ChevronRight, Copy, Expand, Film, ImageIcon, Plus, Play, Repeat, RotateCcw, SlidersHorizontal, Square, Trash2, TriangleAlert, Type, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { assetUrl, type MediaType, type WorkflowOption } from "@/lib/api";
 import { Director } from "@/canvas/director";
 import { isShotPort } from "@/lib/shots";
 import { TrimBox } from "@/canvas/trim-box";
-import { cleanText, currentResult, findWorkflow, isBusy, nodeW, optionValue, outputType, ports, PROMPT, refGroups, refInfo, refType, signature, typeName, useStore, type NodeData, type Result, useStatic } from "@/lib/store";
+import { cleanText, currentResult, findWorkflow, isBusy, isLooping, nodeW, optionValue, outputType, ports, PROMPT, refGroups, refInfo, refType, signature, typeName, useStore, type NodeData, type Result, useStatic } from "@/lib/store";
 import { OptimizeButton } from "@/canvas/optimize";
 import { cn } from "@/lib/utils";
 
@@ -64,6 +64,7 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
   const upText = cleanText(currentResult(textSrc)?.text ?? "");
   const setText = (text: string) => s.patch(n.id, { results: n.results.map((x, i) => (i === n.current ? { ...x, text } : x)) });
   const bad = ["failed", "unknown"].includes(n.run.status);
+  const looping = isLooping(n, s.videoLoop);
 
   return (
     <div
@@ -81,14 +82,19 @@ export const NodeCard = memo(function NodeCard({ node: n, onDrag, onResize, onCo
 
       <div className="relative px-2 pb-2">
         <Handle node={n.id} port="out" side="out" type={out} onStart={(e) => onConnectStart(e, n.id)} />
-        <div data-preview className={cn("group relative overflow-hidden rounded-xl bg-muted", n.h || n.collapsed ? "" : n.kind === "workflow" || out === "text" ? "aspect-[16/10]" : "", "min-h-16")} style={{ height: n.collapsed ? undefined : n.h }} onPointerDown={(e) => n.kind === "asset" && out !== "text" && onDrag(e, n.id)} onDoubleClick={() => r?.url && s.set({ preview: r })}>
+        <div data-preview className={cn("group relative overflow-hidden rounded-xl bg-muted", n.h || n.collapsed ? "" : n.kind === "workflow" || out === "text" ? "aspect-[16/10]" : "", "min-h-16")} style={{ height: n.collapsed ? undefined : n.h }} onPointerDown={(e) => n.kind === "asset" && out !== "text" && onDrag(e, n.id)} onDoubleClick={() => r?.url && s.set({ preview: r, previewNode: n.id })}>
           {r && r.type === "text" ? (
             <textarea data-canvas-no-zoom aria-label={n.title + "内容"} placeholder="在这里写文字，可接到任何提示词" value={r.text ?? ""} onFocus={s.mark} onChange={(e) => setText(e.target.value)} className={cn("block w-full cursor-text resize-none bg-transparent p-3 pr-9 text-sm outline-none", n.collapsed ? "h-16" : "absolute inset-0 h-full")} />
-          ) : r ? <Media r={r} fit={(n.kind === "workflow" || !!n.h) && !n.collapsed} /> : (
+          ) : r ? <Media r={r} fit={(n.kind === "workflow" || !!n.h) && !n.collapsed} loop={looping} /> : (
             <div className="absolute inset-0 grid place-items-center text-muted-foreground"><div className="grid place-items-center gap-1.5 text-xs"><MediaIcon type={out} className="size-6 opacity-60" />{n.kind === "workflow" ? `生成后在这里看${typeName(out)}` : ""}</div></div>
           )}
           {r?.type === "text" && r.text && <Button size="icon-xs" variant="secondary" aria-label="复制文字" title="复制文字" className="absolute top-2 right-2 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" onClick={() => void navigator.clipboard.writeText(r.text!).then(() => s.set({ notice: "已复制" }), () => s.set({ notice: "复制失败" }))}><Copy /></Button>}
-          {r?.url && r.type !== "audio" && <Button size="icon-xs" variant="secondary" aria-label="放大查看" className="absolute top-2 right-2 bg-background/85 opacity-0 backdrop-blur transition-opacity focus-visible:opacity-100 group-hover:opacity-100" onPointerDown={(e) => e.stopPropagation()} onClick={() => s.set({ preview: r })}><Expand /></Button>}
+          {r?.url && r.type !== "audio" && (
+            <div className="absolute top-2 right-2 flex gap-1" onPointerDown={(e) => e.stopPropagation()}>
+              {r.type === "video" && !r.demo && <Button size="icon-xs" variant={looping ? "default" : "secondary"} aria-label={looping ? "关闭循环播放" : "开启循环播放"} aria-pressed={looping} title={looping ? "循环播放：已开启（点此关闭）" : "循环播放：已关闭（点此开启）"} className={cn("transition-opacity focus-visible:opacity-100", looping ? "opacity-95 shadow-sm" : "bg-background/85 opacity-0 backdrop-blur group-hover:opacity-100")} onClick={() => { s.mark(); s.patch(n.id, { loop: !looping }); }}><Repeat /></Button>}
+              <Button size="icon-xs" variant="secondary" aria-label="放大查看" className="bg-background/85 opacity-0 backdrop-blur transition-opacity focus-visible:opacity-100 group-hover:opacity-100" onClick={() => s.set({ preview: r, previewNode: n.id })}><Expand /></Button>
+            </div>
+          )}
           <div className="absolute top-2 left-2 flex gap-1">
             {r?.demo && <Badge variant="outline" className="bg-background dark:bg-background">演示</Badge>}
             {stale && <Badge variant="warning" className="bg-background dark:bg-background">输入已变化</Badge>}
@@ -250,12 +256,12 @@ function Thumb({ r, type }: { r?: Result; type: MediaType }) {
   if (!r || !url || r.type === "audio") return <span className={cn("grid size-7 shrink-0 place-items-center rounded-md", r ? "bg-muted" : "border border-dashed")}><MediaIcon type={type} className="text-muted-foreground" /></span>;
   return r.type === "video" && !r.demo ? <video src={url} muted className="size-7 shrink-0 rounded-md object-cover" /> : <img src={url} alt="" draggable={false} className="size-7 shrink-0 rounded-md object-cover" />;
 }
-export function Media({ r, fit }: { r: Result; fit?: boolean }) {
+export function Media({ r, fit, loop }: { r: Result; fit?: boolean; loop?: boolean }) {
   const url = assetUrl(r.url);
   if (r.type === "text" && r.text) return <div className={cn("select-text overflow-y-auto whitespace-pre-wrap p-3 text-sm", fit && "absolute inset-0", "cursor-text")} data-canvas-no-zoom>{r.text}</div>;
   const cls = fit ? "absolute inset-0 size-full object-contain" : "block max-h-80 w-full object-contain";
   if (!url) return <div className="grid h-full min-h-16 place-items-center text-muted-foreground"><MediaIcon type={r.type} className="size-7" /></div>;
   if (r.type === "audio") return <div className="grid h-full place-items-center p-3"><audio src={url} controls className="w-full" data-canvas-no-zoom /></div>;
-  if (r.type === "video" && !r.demo) return <video src={url} controls className={cls} data-canvas-no-zoom />;
+  if (r.type === "video" && !r.demo) return <video src={url} controls loop={loop} className={cls} data-canvas-no-zoom />;
   return <><img src={url} alt={r.label} draggable={false} className={cls} />{r.type === "video" && <Film className="absolute inset-0 m-auto size-9 text-neutral-900/50" />}</>;
 }

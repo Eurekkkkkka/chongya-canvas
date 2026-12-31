@@ -29,10 +29,10 @@ export const ProCard = memo(function ProCard({ node: n, onDrag, onResize }: { no
               <div className={cn("relative grid place-items-center overflow-hidden rounded-lg", narrow ? "aspect-[4/3]" : "min-h-0 flex-1", m.kind === "contact" ? "bg-white" : "bg-background")}>
                 {!url ? (
                   <div className="grid place-items-center gap-1.5 text-muted-foreground text-xs"><MediaIcon type={m.type} className="size-6 opacity-60" />{n.pro?.state === "loading" ? <span className="animate-pulse">正在读取…</span> : s.live ? "镜像里没找到这个素材" : "连上实例后读取"}</div>
-                ) : m.type === "video" ? <video src={url} controls preload="metadata" data-canvas-no-zoom className="absolute inset-0 size-full bg-black object-contain" /> : (
+                ) : m.type === "video" ? <video src={url} controls loop={s.videoLoop} preload="metadata" data-canvas-no-zoom className="absolute inset-0 size-full bg-black object-contain" /> : (
                   <>
-                    <img src={url} alt={m.caption} draggable={false} className={cn("absolute inset-0 size-full object-contain", m.kind === "contact" && "p-3")} onDoubleClick={() => r && s.set({ preview: r })} />
-                    <Button size="icon-xs" variant="secondary" aria-label="放大查看" className="absolute top-1.5 right-1.5 bg-background/85 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" onClick={() => r && s.set({ preview: r })}><Expand /></Button>
+                    <img src={url} alt={m.caption} draggable={false} className={cn("absolute inset-0 size-full object-contain", m.kind === "contact" && "p-3")} onDoubleClick={() => r && s.set({ preview: r, previewNode: null })} />
+                    <Button size="icon-xs" variant="secondary" aria-label="放大查看" className="absolute top-1.5 right-1.5 bg-background/85 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" onClick={() => r && s.set({ preview: r, previewNode: null })}><Expand /></Button>
                   </>
                 )}
               </div>

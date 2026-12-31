@@ -13,7 +13,7 @@ export type NodeData = {
   id: string; kind: "workflow" | "asset" | "pro"; x: number; y: number; title: string; workflowId?: string; def?: Workflow;
   pro?: { heading: string; items: ProItem[]; state?: "loading" | "failed" | "ok" };
   prompt: string; options: Record<string, string>; refs: string[]; refNames: Record<string, string>;
-  results: Result[]; current: number; run: RunState; ranWith?: string; collapsed?: boolean; masks?: Record<string, { asset: string; src: string }>; w?: number; h?: number; // w 卡片宽，h 预览区高
+  results: Result[]; current: number; run: RunState; ranWith?: string; collapsed?: boolean; loop?: boolean; masks?: Record<string, { asset: string; src: string }>; w?: number; h?: number; // w 卡片宽，h 预览区高
 };
 /** 主体的摆放：中线、底边、高度，都是占背景的比例 */
 export type Place = { cx: number; by: number; s: number };
@@ -33,7 +33,8 @@ type State = {
   nodes: NodeData[]; edges: Edge[]; viewport: ViewportTransform; selected: string[];
   focus: string | null;
   tool: "pan" | "select"; past: Snap[]; future: Snap[]; clipboard: Snap | null;
-  saveState: "saved" | "saving" | "error"; saveError: string | null; notice: string | null; preview: Result | null;
+  saveState: "saved" | "saving" | "error"; saveError: string | null; notice: string | null; preview: Result | null; previewNode: string | null;
+  videoLoop: boolean; setVideoLoop: (on: boolean) => void;
   set: (p: Partial<State>) => void;
   mark: () => void;
   undo: () => void;
@@ -100,6 +101,7 @@ export function fullPrompt(n: NodeData, nodes: NodeData[], edges: Edge[]) {
 }
 export const currentResult = (n?: NodeData) => n?.results[n.current];
 export const outputType = (n: NodeData, w?: Workflow): MediaType => w?.output ?? n.results[0]?.type ?? "image";
+export const isLooping = (n: NodeData | undefined, global: boolean) => n?.loop ?? global;
 /** 优先用当前实例的；没连时用节点自带的说明，旧项目再退到内置目录 */
 let builtin: Workflow[] = [];
 export const findWorkflow = (n: NodeData | undefined, list: Workflow[]) => list.find((w) => w.id === n?.workflowId) ?? n?.def ?? builtin.find((w) => w.id === n?.workflowId);
@@ -233,7 +235,7 @@ const restore = (snap: Snap, now: NodeData[]): Snap => ({
 });
 const skipped = new Set<string>();
 let repump = () => {};
-const blank = { nodes: [], edges: [], viewport: { x: 60, y: 40, k: 1 }, selected: [], past: [], future: [], preview: null, batch: null, focus: null };
+const blank = { nodes: [], edges: [], viewport: { x: 60, y: 40, k: 1 }, selected: [], past: [], future: [], preview: null, previewNode: null, batch: null, focus: null };
 let dirty = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let chain: Promise<void> = Promise.resolve();
@@ -256,6 +258,8 @@ export const useStore = create<State>((set, get) => ({
   connection: { connected: false }, live: false,
   workflows: [], workflowError: null, projectId: null, projectName: "", ...blank, tool: "pan", clipboard: null,
   saveState: "saved", saveError: null, notice: null,
+  videoLoop: localStorage.getItem("video.loop") === "1",
+  setVideoLoop: (on) => { localStorage.setItem("video.loop", on ? "1" : "0"); set({ videoLoop: on }); },
   set: (p) => set(p),
   mark: () => set((s) => ({ past: [...s.past.slice(-59), { nodes: s.nodes, edges: s.edges }], future: [] })),
   undo: () => {
