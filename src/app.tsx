@@ -88,7 +88,7 @@ export function App() {
   const ThemeIcon = { system: Monitor, light: Sun, dark: Moon }[theme];
 
   return (
-    <div className="flex h-dvh flex-col overflow-clip bg-background text-foreground">
+    <div className="flex h-dvh flex-col overflow-clip text-foreground">
       <header data-tauri-drag-region className="flex h-12 shrink-0 select-none items-center gap-2 border-b pl-3">
         {s.projectId ? <>
           <Brand className="pl-1" />

@@ -72,7 +72,7 @@ function UpdateDialog() {
     <Dialog open={open && !!info} onOpenChange={(o) => !busy && set({ open: o })}>
       <DialogPopup className="max-w-lg" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2"><Sparkles className="size-5 text-[#7a4dff]" />发现新版本 {info?.version}</DialogTitle>
+          <DialogTitle className="flex items-center gap-2"><Sparkles className="size-5 text-primary" />发现新版本 {info?.version}</DialogTitle>
           <DialogDescription>{info?.date ? `${info.date} 发布。` : ""}更新会关闭并重新打开软件，项目和素材不受影响。</DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -100,7 +100,7 @@ function Notes({ text }: { text: string }) {
     <div className="max-h-72 select-text space-y-2 overflow-y-auto rounded-xl border bg-muted/50 p-4 text-sm">
       <h3 className="font-medium">更新内容</h3>
       <ul className="space-y-1.5">
-        {text.split("\n").map((l) => l.replace(/^[-*]\s*/, "").trim()).filter(Boolean).map((l) => <li key={l} className="flex gap-2"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-[#7a4dff]" /><span className="min-w-0 text-pretty">{zh(l)}</span></li>)}
+        {text.split("\n").map((l) => l.replace(/^[-*]\s*/, "").trim()).filter(Boolean).map((l) => <li key={l} className="flex gap-2"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary" /><span className="min-w-0 text-pretty">{zh(l)}</span></li>)}
       </ul>
     </div>
   );
@@ -115,7 +115,7 @@ export function VersionLine() {
         版本 {__APP_VERSION__}
         {desktop && <> · <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" disabled={checking} onClick={() => void checkUpdate(false)}>{checking ? "检查中…" : "检查更新"}</button></>}
       </p>
-      {desktop && <label className="inline-flex cursor-pointer items-center gap-1.5"><input type="checkbox" className="accent-[#6a52ff]" checked={auto} onChange={(e) => { autoUpdate.set(e.target.checked); setAuto(e.target.checked); }} />打开时自动检查更新</label>}
+      {desktop && <label className="inline-flex cursor-pointer items-center gap-1.5"><input type="checkbox" className="accent-primary" checked={auto} onChange={(e) => { autoUpdate.set(e.target.checked); setAuto(e.target.checked); }} />打开时自动检查更新</label>}
       <p className="opacity-70">Typeset in Noto Sans SC · <a className="underline-offset-2 hover:text-foreground hover:underline" href="https://github.com/Eurekkkkkka/chongya-canvas" target="_blank" rel="noreferrer">GPL-3.0 开源</a></p>
     </footer>
   );
