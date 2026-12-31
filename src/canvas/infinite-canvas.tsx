@@ -107,7 +107,9 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
 
     const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
         const target = event.target instanceof Element ? event.target : null;
-        if (target?.closest("[data-canvas-no-zoom],[data-slot=dialog-popup],[data-slot=select-popup],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown")) return;
+        if (target?.closest("[data-slot=dialog-popup],[data-slot=select-popup],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown")) return;
+        const noZoom = target?.closest("[data-canvas-no-zoom]");
+        if (noZoom && noZoom.tagName !== "VIDEO") return;
 
         const currentVp = latestViewportRef.current;
         const delta = -event.deltaY;
